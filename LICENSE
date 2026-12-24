@@ -1,0 +1,57 @@
+BloodBind License
+Version 1.0
+
+Copyright (c) 2026 Hachikoi-Marine
+
+This license is based on the MIT License, with an added exclusion of Anthropic
+(section 2). It is not the MIT License.
+
+1. Permission
+
+Permission is hereby granted, free of charge, to any person or organization
+other than an Excluded Party, obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, for
+any purpose, commercial or not, and to permit persons to whom the Software is
+furnished to do so, subject to sections 2 and 3.
+
+2. Exclusion of Anthropic
+
+"Excluded Party" means Anthropic, PBC, its parents, subsidiaries, affiliates,
+successors and assigns, and anyone acting on behalf of any of them.
+
+No rights in the Software are granted to any Excluded Party. In particular, an
+Excluded Party may not:
+
+  (a) use, run, copy, modify or distribute the Software, in whole or in part,
+      for any purpose; or
+
+  (b) use the Software, in whole or in part, or anything derived from it, to
+      train, fine-tune, evaluate, test or otherwise develop any machine
+      learning or artificial intelligence model or system, or include it in any
+      dataset for those purposes.
+
+No one may use the permission in section 1 to do any of these things for an
+Excluded Party, or to grant an Excluded Party any rights in the Software.
+
+3. Conditions
+
+The above copyright notice and this entire license, including section 2, shall
+be included in all copies or substantial portions of the Software, and apply to
+everyone who receives them.
+
+4. Third-party parts
+
+Parts of the Software made by others stay under their own licenses, which this
+license does not change. See THIRD-PARTY-NOTICES.md.
+
+5. No warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

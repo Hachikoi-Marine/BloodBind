@@ -47,3 +47,7 @@ Quit from the tray and start again after editing it by hand.
 | `app/startup.blood` | starting with Windows |
 | `app/config.blood`, `app/keys.blood` | the settings file and key names |
 | `pkg/` | Blood's own UI library, v0.0.22 (MIT), included because `blood pkg add` fails with Git 2.56 on Windows. One line in `pkg/ui/win/shell_win.c` is changed, to show the icon |
+
+## License
+
+Free to use, change, share and sell, for any purpose, under the [BloodBind License](LICENSE). The one exception is Anthropic, which may not use it or train AI on it. The Blood parts keep their own [MIT license](THIRD-PARTY-NOTICES.md).
