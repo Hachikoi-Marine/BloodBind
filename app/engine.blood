@@ -21,7 +21,7 @@ const WM_QUIT: u32 = 0x0012
 const LEFT_UP: u64 = 0x0202
 const RIGHT_UP: u64 = 0x0205
 const NOTE_CLICKED: u64 = 0x0405
-const DAY_MS: u32 = 86400000
+const HOUR_MS: u32 = 3600000
 
 pub const ENGINE_MUTEX: str = "Local\\BloodBindEngine"
 
@@ -311,8 +311,12 @@ pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
     let _ = Win.peek(mut m, 0, 0, 0, 0)
     let thread = Win.create_thread(0, 0, Callbacks.hook_thread(), 0, 0, 0)
     let timer: u64 = 0
-    // Look for a new version once Windows has settled after sign-in, then every day.
-    let check = if is_installed() { Win.set_timer(0, 0, if env_text("BLOODBIND_TEST").is_empty() { 60000 } else { 1500 }, 0) } else { 0u64 }
+    // Look for a new version once Windows has settled after sign-in, then every hour.
+    let testing = env_text("BLOODBIND_TEST")
+    let check = if is_installed() { Win.set_timer(0, 0, if testing.is_empty() { 60000 } else { 1500 }, 0) } else { 0u64 }
+    let every = if testing == "fast" { 1500u32 } else { HOUR_MS }
+    // The version already announced, so that each one is announced once.
+    let told: u32 = 0
     let code: u8 = 0
     while Win.get_message(mut m, 0, 0, 0) > 0 {
         if m.hwnd != 0 { let _ = Win.dispatch(m); continue }
@@ -339,11 +343,14 @@ pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
                 save_active(dir)
             }
             TO_SAVE_ACTIVE => save_active(dir)
-            TO_UPDATE => tell_update(hud, icon, rd(SHARED, W_UPDATE))
+            TO_UPDATE => {
+                let v = rd(SHARED, W_UPDATE)
+                if v != told { told = v; tell_update(hud, icon, v) }
+            }
             WM_TIMER => {
                 if check != 0 && m.wparam == check {
                     let _ = Win.kill_timer(0, check)
-                    check = Win.set_timer(0, 0, DAY_MS, 0)
+                    check = Win.set_timer(0, 0, every, 0)
                     run_self("--check")
                     continue
                 }

@@ -73,8 +73,9 @@ try {
   $before=@(Ours).Id; Release '99.1.2' ('0'*64); $o=OpenOffer; [T]::Click($o,250,374); Start-Sleep -Milliseconds 1500; OfferShot 'damaged'
   Check 'a download that does not match is refused and deleted' (-not (Test-Path "$Out\temp\BloodBind-Update.exe") -and @($before | Where-Object { $_ -notin @(Ours).Id }).Count -eq 0)
   [void][T]::PostMessage($o,0x10,[IntPtr]::Zero,[IntPtr]::Zero); [void](Until { [T]::FindWindow('BloodUiWindowClass','BloodBind update Test') -eq [IntPtr]::Zero })
-  Release '99.1.2' $hash; $o=OpenOffer; [T]::Click($o,250,374)
-  Check 'Update installs it and reopens BloodBind' (Until { $now=@(Ours).Id; @($now | Where-Object { $_ -in $before }).Count -eq 0 -and $now.Count -eq 2 -and [T]::FindWindow('BloodUiWindowClass','BloodBind Test') -ne [IntPtr]::Zero })
+  # The offer opens for one release, then a newer one comes out: Update must install the newer one.
+  Release '99.1.2' ('0'*64); $o=OpenOffer; Release '99.1.3' $hash; [T]::Click($o,250,374)
+  Check 'Update installs the newest one and reopens BloodBind' (Until { $now=@(Ours).Id; @($now | Where-Object { $_ -in $before }).Count -eq 0 -and $now.Count -eq 2 -and [T]::FindWindow('BloodUiWindowClass','BloodBind Test') -ne [IntPtr]::Zero })
   Check 'your settings and startup choice are kept' ((Get-Content "$Out\local\Programs\BloodBind\bloodbind.json" -Raw | ConvertFrom-Json).profiles[0].name -eq 'Mine' -and -not (Startup))
 
   $p=Launch $app '--uninstall'; $d=[T]::Wait('#32770','BloodBind Test'); [void][T]::PostMessage($d,0x111,[IntPtr]6,[IntPtr]::Zero); Start-Sleep -Milliseconds 700

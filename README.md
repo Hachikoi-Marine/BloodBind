@@ -13,7 +13,7 @@ To use it without installing, run it with `--portable`.
 - **Switch profile:** press Ctrl+Alt+Z. Keep Ctrl+Alt held and press Z again, hold Z, or turn the wheel to move through the list. Click the shortcut in the window to change it.
 - **Pause or quit:** right-click the mouse icon in the tray. Closing the window leaves your buttons working.
 - **Start with Windows:** on unless you turn the switch off, when installing or later in the window.
-- **Updates:** BloodBind asks GitHub for the newest release a minute after it starts, once a day after that, and when you open its window. If there is one, you get a notification and an **Update** button. Nothing is installed until you click it. **Later** stops the notifications for that version.
+- **Updates:** BloodBind asks GitHub for the newest release a minute after it starts, every hour after that, and when you open its window. If there is one, you get one notification and an **Update** button. Nothing is installed until you click it. **Later** stops the notifications for that version.
 
 ## Good to know
 

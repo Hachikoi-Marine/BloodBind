@@ -2,7 +2,7 @@
 /// you agree. Every check is a separate short-lived process, so the engine stays small.
 namespace bloodbind
 
-pub const VERSION: str = "0.3.2"
+pub const VERSION: str = "0.3.3"
 const REPO: str = "Hachikoi-Marine/BloodBind"
 const SETUP: str = "BloodBind-Setup.exe"
 const URL_SLOT: u64 = 8
@@ -78,12 +78,17 @@ pub fn run_self(what: str) needs { Win, std.Unsafe } {
     let _ = Win.shell_open(0, 0, wide(0, exe_path()), wide(1, what), 0, 1)
 }
 
+/// Remembers the newest version where the window and the tray menu look for it.
+fn share_version(v: u32) needs { Win, std.Unsafe } {
+    wr(SHARED, W_UPDATE, v)
+    wake_window()
+}
+
 /// `--check`: tells the window and the engine about a newer version, then ends.
 pub fn run_check() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     let .Some(found) = latest() else { return 1 }
     let v = newer(found.0)
-    wr(SHARED, W_UPDATE, v)
-    wake_window()
+    share_version(v)
     if v == 0 { return 0 }
     let skipped = std.sys.Fs.read_text(skipped_path()) ?? ""
     if rd(SHARED, W_UI) == 0 && skipped.trim() != version_text(v) {
@@ -152,6 +157,7 @@ pub fn run_update() -> u8 needs { std.sys.Fs, Win, Callbacks, ui.WindowHost, std
     if already != 0 { let _ = Win.set_foreground(already); return 0 }
     let .Some(found) = latest() else { complain("Couldn't reach GitHub to look for an update. Try again later."); return 1 }
     if newer(found.0) == 0 { complain("You have the newest version, $VERSION."); return 0 }
+    share_version(found.0)
     let s = Offer { version: found.0, digest: found.1.clone(), file: "${env_text("TEMP")}\\BloodBind-Update.exe" }
     let title = named("BloodBind update")
     let r = ui.app.Runner.open<ui.app.Main, Choice>()
@@ -168,6 +174,8 @@ pub fn run_update() -> u8 needs { std.sys.Fs, Win, Callbacks, ui.WindowHost, std
             { _id, s, mut v => draw_offer(s, mut v) },
             { mut s, move msg, mut _cmds => match move msg {
                 .Update => {
+                    // An even newer one may have come out while this window was open.
+                    if latest() is .Some(now) { if now.0 >= s.version { s.version = now.0; s.digest = now.1.clone(); share_version(now.0) } }
                     let feed = test_feed()
                     let from = if feed.is_empty() { "https://github.com/$REPO/releases/download/v${version_text(s.version)}/" } else { feed }
                     let _ = wide(URL_SLOT, "$from$SETUP")
