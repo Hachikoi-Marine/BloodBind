@@ -50,4 +50,4 @@ Quit from the tray and start again after editing it by hand.
 
 ## License
 
-Free to use, change, share and sell, for any purpose, under the [BloodBind License](LICENSE). The one exception is Anthropic, which may not use it or train AI on it. The Blood parts keep their own [MIT license](THIRD-PARTY-NOTICES.md).
+Source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE). The Blood parts keep their own [MIT license](THIRD-PARTY-NOTICES.md).
