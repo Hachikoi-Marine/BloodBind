@@ -13,6 +13,7 @@ pub struct State {
     running: bool = true
     keys_open: bool = false
     startup: bool = false
+    update: u32 = 0
     down: Vec<bool>
     edit: Option<Edit> = .None
     problem: str = ""
@@ -20,7 +21,7 @@ pub struct State {
 
 pub enum Msg {
     Toggle, Pick(u64), Add, Delete, Rename(str), Edit(u32), Keys(bool)
-    SetTab(Tab), Path(str), Browse, Save, Clear, Cancel, Beat, Startup
+    SetTab(Tab), Path(str), Browse, Save, Clear, Cancel, Beat, Startup, Update
 }
 
 const PAPER_RGB: u32 = 0x0F0F11
@@ -175,6 +176,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 if s.config.profiles.len() < 8 { v.button_styled("add", "Add profile", v.style(quiet()), .Add) }
                 v.space()
                 let state = if !s.running { "Start" } else if s.enabled { "Pause" } else { "Resume" }
+                if s.update != 0 { v.button_styled("update", "Update to ${version_text(s.update)}", v.style(pill(true)), .Update) }
                 v.button_styled("power", state, v.style(pill(!s.running || !s.enabled)), .Toggle)
             }
             v.row("profile", ui.Box { gap: 8.0, align: .Center }) { mut v =>
@@ -239,7 +241,8 @@ fn activate(mut s: State, i: u64) needs { Win, std.Unsafe } {
 }
 
 fn our_window() -> u64 needs { Win, std.Unsafe } {
-    Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, "BloodBind"))
+    let title = named("BloodBind")
+    Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, title))
 }
 
 const KEYS_HEIGHT: i32 = 284
@@ -271,7 +274,7 @@ fn browse() -> Option<str> needs { Win, std.Unsafe } {
 
 /// Starts the engine unless it is running, and waits for its hooks.
 pub fn ensure_engine() -> bool needs { Win, std.Unsafe } {
-    let m = Win.open_mutex(0x100000, 0, wide(0, ENGINE_MUTEX))
+    let m = Win.open_mutex(0x100000, 0, wide(0, named(ENGINE_MUTEX)))
     if m != 0 { let _ = Win.close(m); return true }
     wr(SHARED, W_HOOK, 0)
     let _ = Win.shell_open(0, 0, wide(0, exe_path()), wide(1, "--engine"), 0, 0)
@@ -286,6 +289,7 @@ fn sync(mut s: State, mut seen: u32) -> bool needs { Win, std.Unsafe } {
     seen = seq
     s.enabled = rd(SHARED, W_ENABLED) != 0
     s.running = rd(SHARED, W_WORKER) != 0
+    s.update = newer(rd(SHARED, W_UPDATE))
     let a = rd(SHARED, W_ACTIVE).to_u64()
     if a < s.config.profiles.len() { s.active = a }
     for i in 0..256u64 { s.down[i] = rd(SHARED, W_DOWN + i) != 0 }
@@ -376,6 +380,7 @@ fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe
             s.startup = starts_with_windows(exe_path())
             s.problem = if ok { "" } else { "Windows didn't allow that change." }
         }
+        .Update => run_self("--update")
         .Beat => wr(SHARED, W_CAP_BEAT, Win.ticks().to_u32())
     }
 }
@@ -393,6 +398,8 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
     let seen: u32 = std.u32.MAX
     wr(SHARED, W_UI, Win.thread_id())
     listen(false)
+    if is_installed() { run_self("--check") }
+    let title = named("BloodBind")
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let going = true
@@ -401,7 +408,7 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
         going = r.next(
             mut s,
             { s, mut sh =>
-                sh.window(ui.app.MAIN, "BloodBind", 978.0, 312.0)
+                sh.window(ui.app.MAIN, title, 978.0, 312.0)
                 if s.edit is .Some(e) { if e.tab is .Keys { sh.every("beat", std.time.millis(400), .Beat) } }
             },
             { _id, s, mut v => draw(s, mut v) },

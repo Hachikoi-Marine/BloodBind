@@ -1,6 +1,6 @@
 Package {
     name: "bloodbind"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "bloodbind.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
     ffi: Ffi {
@@ -87,7 +87,7 @@ Package {
             "WaitForSingleObject",
         ]
         windows: Link {
-            c_sources: ["shortcut.c"]
+            c_sources: ["shortcut.c", "download.c"]
             libs: ["advapi32", "user32", "gdi32", "shell32", "comdlg32", "dwmapi", "shcore", "ole32", "uuid"]
         }
     }

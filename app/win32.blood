@@ -101,6 +101,7 @@ pub extern service Win {
     fn copy_file(from: u64, to: u64, fail_if_there: i32) -> i32 = "CopyFileW"
     fn remove_dir(path: u64) -> i32 = "RemoveDirectoryW"
     fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodbind_shortcut"
+    fn download(url: u64, file: u64) -> i32 = "bloodbind_download"
     fn message_box(hwnd: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
 }
 
@@ -109,7 +110,7 @@ pub const SHARED: u64 = 0x0000_4D44_0000_0000
 pub const SCRATCH: u64 = 0x0000_4D45_0000_0000
 const SLOT: u64 = 8192
 
-/// Writes `s` as UTF-16 into scratch slot `n` (0 to 7) and returns its address.
+/// Writes `s` as UTF-16 into scratch slot `n` (0 to 11) and returns its address.
 pub fn wide(n: u64, s: str) -> u64 needs { std.Unsafe } {
     let units = std.sys.utf8_to_utf16_nul(s)
     let at = SCRATCH + n * SLOT
@@ -139,17 +140,23 @@ pub fn zero(at: u64, bytes: u64) needs { std.Unsafe } { for i in 0..bytes / 8 { 
 
 /// Maps both blocks. False if Windows refuses.
 pub fn map_blocks() -> bool needs { Win, std.Unsafe } {
-    if Win.valloc(SCRATCH, SLOT * 8, 0x3000, 4) != SCRATCH { return false }
-    let h = Win.create_mapping(std.u64.MAX, 0, 4, 0, BLOCK_BYTES.to_u32(), wide(0, "Local\\BloodBindBlock"))
+    if Win.valloc(SCRATCH, SLOT * 16, 0x3000, 4) != SCRATCH { return false }
+    let h = Win.create_mapping(std.u64.MAX, 0, 4, 0, BLOCK_BYTES.to_u32(), wide(0, named("Local\\BloodBindBlock")))
     if h == 0 { return false }
     Win.map_at(h, 0xF001F, 0, 0, BLOCK_BYTES, SHARED) == SHARED
 }
 
 /// An environment variable, or "" when it isn't set.
 pub fn env_text(name: str) -> str needs { Win, std.Unsafe } {
-    let at = SCRATCH + 7 * SLOT
-    let n = Win.env(wide(6, name), at, 4000)
+    let at = SCRATCH + 11 * SLOT
+    let n = Win.env(wide(10, name), at, 4000)
     if n == 0 || n >= 4000 { "" } else { read_wide(at, 4000) }
+}
+
+/// The name something shared is known by in Windows. Test runs get their own, so they never touch
+/// an installed copy.
+pub fn named(s: str) -> str needs { Win, std.Unsafe } {
+    if env_text("BLOODBIND_TEST").is_empty() { s.clone() } else { "$s Test" }
 }
 
 pub fn exe_path() -> str needs { Win, std.Unsafe } {
@@ -166,5 +173,6 @@ pub fn folder_of(p: str) -> str {
 }
 
 pub fn complain(text: str) needs { Win, std.Unsafe } {
-    let _ = Win.message_box(0, wide(1, text), wide(2, "BloodBind"), 0x30)
+    let title = named("BloodBind")
+    let _ = Win.message_box(0, wide(1, text), wide(2, title), 0x30)
 }

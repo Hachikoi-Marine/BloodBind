@@ -4,6 +4,9 @@ $ErrorActionPreference = 'Stop'
 $env:Path = "$env:LOCALAPPDATA\Programs\Blood\bin;$env:ProgramFiles\LLVM\bin;$env:Path"
 Push-Location $PSScriptRoot
 try {
+    # The version is written in three places; they have to agree.
+    $version = [regex]::Match((Get-Content app\update.blood -Raw), 'VERSION: str = "([\d.]+)"').Groups[1].Value
+    foreach ($f in 'app\package.blood', 'art\app.rc') { if (-not (Get-Content $f -Raw).Contains("`"$version`"")) { throw "$f doesn't say version $version" } }
     if (-not $SkipTests) {
         blood check;          if ($LASTEXITCODE) { throw 'check failed' }
         blood test bloodbind; if ($LASTEXITCODE) { throw 'tests failed' }

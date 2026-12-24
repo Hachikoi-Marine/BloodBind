@@ -13,6 +13,7 @@ To use it without installing, run it with `--portable`.
 - **Switch profile:** press Ctrl+Alt+Z. Keep Ctrl+Alt held and press Z again, hold Z, or turn the wheel to move through the list. Click the shortcut in the window to change it.
 - **Pause or quit:** right-click the mouse icon in the tray. Closing the window leaves your buttons working.
 - **Start with Windows:** on unless you turn the switch off, when installing or later in the window.
+- **Updates:** BloodBind asks GitHub for the newest release a minute after it starts, once a day after that, and when you open its window. If there is one, you get a notification and an **Update** button. Nothing is installed until you click it. **Later** stops the notifications for that version.
 
 ## Good to know
 
@@ -33,7 +34,7 @@ Quit from the tray and start again after editing it by hand.
 
 ## Build
 
-`pwsh -File build.ps1` checks, tests and builds. It needs Blood 0.0.22, LLVM and the Visual Studio C++ tools. Quit BloodBind first.
+`pwsh -File build.ps1` checks, tests and builds. It needs Blood 0.0.22, LLVM and the Visual Studio C++ tools. The tests use their own names, so an installed BloodBind can stay open.
 
 `tools/live-test.ps1`, `tools/ui-test.ps1` and `tools/install-test.ps1` test a built program on the real desktop. `tools/make-art.ps1` remakes the icon and logo from the pictures in `art/`.
 
@@ -44,9 +45,15 @@ Quit from the tray and start again after editing it by hand.
 | `app/switcher.blood` | the list shown while switching profiles |
 | `app/window.blood`, `app/keyboard.blood` | the settings window |
 | `app/install.blood`, `app/shortcut.c` | installing, updating and removing |
+| `app/update.blood`, `app/download.c` | finding and installing new releases |
 | `app/startup.blood` | starting with Windows |
 | `app/config.blood`, `app/keys.blood` | the settings file and key names |
 | `pkg/` | Blood's own UI library, v0.0.22 (MIT), included because `blood pkg add` fails with Git 2.56 on Windows. One line in `pkg/ui/win/shell_win.c` is changed, to show the icon |
+
+## Release
+
+1. Raise the version in `app/update.blood`, `app/package.blood` and `art/app.rc`, then build.
+2. Publish a GitHub release tagged like `v0.3.0`, with `BloodBind-Setup.exe` attached under exactly that name. Drafts and pre-releases are not offered to anyone.
 
 ## License
 

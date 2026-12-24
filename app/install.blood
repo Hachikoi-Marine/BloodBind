@@ -2,8 +2,7 @@
 /// installed folder, it offers to install itself.
 namespace bloodbind
 
-const UNINSTALL: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BloodBind"
-const VERSION: str = "0.2.0"
+fn uninstall_key() -> str needs { Win, std.Unsafe } { named("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BloodBind") }
 const WM_CLOSE: u32 = 0x0010
 
 fn install_dir() -> str needs { Win, std.Unsafe } { "${env_text("LOCALAPPDATA")}\\Programs\\BloodBind\\" }
@@ -11,6 +10,9 @@ fn installed_exe() -> str needs { Win, std.Unsafe } { "${install_dir()}BloodBind
 fn shortcut_path() -> str needs { Win, std.Unsafe } {
     "${env_text("APPDATA")}\\Microsoft\\Windows\\Start Menu\\Programs\\BloodBind.lnk"
 }
+
+/// True only for the installed copy.
+pub fn is_installed() -> bool needs { Win, std.Unsafe } { std.text.eq_ignore_ascii_case(exe_dir(), install_dir()) }
 
 /// True for the installed copy, and for one used in place, which has its settings beside it.
 pub fn at_home() -> bool needs { std.sys.Fs, Win, std.Unsafe } {
@@ -22,11 +24,13 @@ pub fn at_home() -> bool needs { std.sys.Fs, Win, std.Unsafe } {
 fn stop_running() needs { Win, std.Unsafe } {
     let window = our_window()
     if window != 0 { let _ = Win.post(window, WM_CLOSE, 0, 0) }
+    let offer = update_window()
+    if offer != 0 { let _ = Win.post(offer, WM_CLOSE, 0, 0) }
     let worker = rd(SHARED, W_WORKER)
     if worker != 0 { let _ = Win.post_thread(worker, TO_QUIT, 0, 0) }
     for _ in 0..150u64 {
         let m = Win.open_mutex(0x100000, 0, wide(0, ENGINE_MUTEX))
-        if m == 0 && our_window() == 0 { return }
+        if m == 0 && our_window() == 0 && update_window() == 0 { return }
         if m != 0 { let _ = Win.close(m) }
         Win.sleep(20)
     }
@@ -56,7 +60,7 @@ fn copy(from: str, to: str, keep: bool) -> bool needs { Win, std.Unsafe } {
 
 fn reg_text(name: str, text: str) needs { Win, std.Unsafe } {
     let bytes = (std.sys.utf8_to_utf16_nul(text).len() * 2).to_u32()
-    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, name), 1, wide(2, text), bytes)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, name), 1, wide(2, text), bytes)
 }
 
 /// Installs or updates. Returns what went wrong, or "".
@@ -88,8 +92,8 @@ fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
     reg_text("UninstallString", "\"$exe\" --uninstall")
     let one = SCRATCH + 3 * 8192
     poke32(one, 1)
-    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, "NoModify"), 4, one, 4)
-    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, "NoRepair"), 4, one, 4)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoModify"), 4, one, 4)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, uninstall_key()), wide(1, "NoRepair"), 4, one, 4)
     if !set_start_with_windows(exe, startup) { return "Installed, but Windows didn't allow the startup setting." }
     if Win.shortcut(wide(0, shortcut_path()), wide(1, exe), wide(2, "Remap your mouse buttons")) == 0 {
         return "Installed, but Windows didn't allow the Start menu entry."
@@ -100,17 +104,18 @@ fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
 pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
     let dir = install_dir()
     if !std.text.eq_ignore_ascii_case(exe_dir(), dir) { complain("This copy of BloodBind isn't installed."); return 1 }
-    if Win.message_box(0, wide(1, "Remove BloodBind and its settings?"), wide(2, "BloodBind"), 0x24) != 6 { return 0 }
+    if Win.message_box(0, wide(1, "Remove BloodBind and its settings?"), wide(2, named("BloodBind")), 0x24) != 6 { return 0 }
     stop_running()
     let _ = set_start_with_windows(installed_exe(), false)
-    let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, UNINSTALL))
+    let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, uninstall_key()))
     let _ = std.sys.Fs.remove(shortcut_path()) ?? ()
     let _ = std.sys.Fs.remove("${dir}bloodbind.json") ?? ()
     let _ = std.sys.Fs.remove("${dir}active-profile.txt") ?? ()
+    let _ = std.sys.Fs.remove("${dir}skipped-update.txt") ?? ()
     // A running program can't delete its own file, but it can move it out of the way.
     let _ = std.sys.Fs.rename(installed_exe(), "${env_text("TEMP")}\\BloodBind-removed-${Win.ticks()}.tmp") ?? ()
     let _ = Win.remove_dir(wide(0, dir))
-    let _ = Win.message_box(0, wide(1, "BloodBind has been removed."), wide(2, "BloodBind"), 0x40)
+    let _ = Win.message_box(0, wide(1, "BloodBind has been removed."), wide(2, named("BloodBind")), 0x40)
     0
 }
 
@@ -145,11 +150,21 @@ fn draw_setup(s: Setup, mut v: ui.View<Step>) {
     }
 }
 
+/// `--install-now`: finishes an update you already agreed to.
+pub fn run_install_now() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let exe = installed_exe()
+    let problem = install(starts_with_windows(exe))
+    if !problem.is_empty() { complain(problem); return 1 }
+    let _ = Win.shell_open(0, 0, wide(0, exe), 0, 0, 1)
+    0
+}
+
 pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
     let exe = installed_exe()
     let update = std.sys.Fs.exists(exe) ?? false
     // On for a new install; an update keeps what you chose.
     let s = Setup { update, startup: !update || starts_with_windows(exe) }
+    let title = named("Install BloodBind")
     let r = ui.app.Runner.open<ui.app.Main, Step>()
     defer r.close()
     let going = true
@@ -157,7 +172,7 @@ pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
     while going && !s.done {
         going = r.next(
             mut s,
-            { _s, mut sh => sh.window(ui.app.MAIN, "Install BloodBind", 420.0, 420.0) },
+            { _s, mut sh => sh.window(ui.app.MAIN, title, 420.0, 420.0) },
             { _id, s, mut v => draw_setup(s, mut v) },
             { mut s, move msg, mut _cmds => match move msg {
                 .Startup => { s.startup = !s.startup }

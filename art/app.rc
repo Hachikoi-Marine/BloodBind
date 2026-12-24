@@ -2,14 +2,14 @@
 1 ICON "icon.ico"
 2 RCDATA "logo.rgba"
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
 {
   BLOCK "StringFileInfo" { BLOCK "040904b0" {
     VALUE "FileDescription", "BloodBind"
     VALUE "ProductName", "BloodBind"
-    VALUE "FileVersion", "0.2.0"
-    VALUE "ProductVersion", "0.2.0"
+    VALUE "FileVersion", "0.3.0"
+    VALUE "ProductVersion", "0.3.0"
   } }
   BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
 }

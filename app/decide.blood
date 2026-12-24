@@ -17,6 +17,8 @@ pub const W_CAP_LIVE: u64 = 11
 pub const W_SEQ: u64 = 12
 pub const W_OPEN: u64 = 13
 pub const W_STEP_AT: u64 = 14
+/// A newer version found on GitHub, or 0.
+pub const W_UPDATE: u64 = 15
 pub const W_DOWN: u64 = 64
 pub const W_SWALLOWED: u64 = 320
 pub const W_HELD: u64 = 576

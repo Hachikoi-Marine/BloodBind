@@ -11,6 +11,9 @@ pub fn main() -> u8 {
         let what = if args.len() > 0 { args[0].clone() } else { "" }
         match what {
             "--engine" => run_engine()
+            "--check" => run_check()
+            "--update" => run_update()
+            "--install-now" => run_install_now()
             "--uninstall" => run_uninstall()
             // Use it from where it is, without installing.
             "--portable" => run_window()

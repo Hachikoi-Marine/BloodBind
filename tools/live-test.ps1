@@ -2,7 +2,7 @@
 # that the test profile maps, then watches what comes out. Uses its own copy and settings.
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference='Stop'
-if (Get-Process bloodbind,bloodbind-test -ErrorAction SilentlyContinue) { throw 'BloodBind is already running; quit it first.' }
+if (Get-Process bloodbind-test -ErrorAction SilentlyContinue) { throw 'another test is running' }
 $dir = Join-Path ([IO.Path]::GetTempPath()) "bloodbind-live-$PID"; New-Item -ItemType Directory $dir | Out-Null
 Copy-Item $Exe "$dir\bloodbind-test.exe"
 @'
@@ -31,6 +31,7 @@ public static class Live {
   public static double Speed(int n){ var i=new I{type=0,mf=1}; var s=Stopwatch.StartNew(); for(int k=0;k<n;k++) SendInput(1,ref i,40); return s.Elapsed.TotalMilliseconds*1000/n; }
 }
 '@
+$env:BLOODBIND_TEST='1' # its own names, so an installed BloodBind is left alone
 $fail=0
 function Expect($what,$want){ $got=[Live]::Take(); if($got -eq $want){"ok    $what"} else {"FAIL  $what : wanted '$want', got '$got'"; $script:fail++} }
 $base=[Live]::Speed(2000)

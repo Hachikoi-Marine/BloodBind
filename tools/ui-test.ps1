@@ -2,7 +2,7 @@
 # in its own folder, and saves a picture of each step.
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference='Stop'
-if (Get-Process bloodbind,bloodbind-test -ErrorAction SilentlyContinue) { throw 'BloodBind is already running; quit it first.' }
+if (Get-Process bloodbind-test -ErrorAction SilentlyContinue) { throw 'another test is running' }
 New-Item -ItemType Directory $Out -Force | Out-Null
 Copy-Item $Exe "$Out\bloodbind-test.exe" -Force; Remove-Item "$Out\bloodbind.json","$Out\active-profile.txt" -ErrorAction SilentlyContinue
 Add-Type @'
@@ -21,9 +21,10 @@ public static class U {
 }
 '@
 [void][U]::SetProcessDpiAwarenessContext([IntPtr](-4))
+$env:BLOODBIND_TEST='1' # its own names, so an installed BloodBind is left alone
 $p=Start-Process "$Out\bloodbind-test.exe" --portable -PassThru
 try {
-  $h=[IntPtr]::Zero; for($i=0;$i -lt 60 -and $h -eq [IntPtr]::Zero;$i++){ Start-Sleep -Milliseconds 100; $h=[U]::FindWindow('BloodUiWindowClass','BloodBind') }
+  $h=[IntPtr]::Zero; for($i=0;$i -lt 60 -and $h -eq [IntPtr]::Zero;$i++){ Start-Sleep -Milliseconds 100; $h=[U]::FindWindow('BloodUiWindowClass','BloodBind Test') }
   if($h -eq [IntPtr]::Zero){ throw "no window (exited: $($p.HasExited) $($p.ExitCode))" }
   Start-Sleep -Milliseconds 700
   function Shot($n){ & "$PSScriptRoot\shot.ps1" -ProcId $p.Id -Out "$Out\$n" }
@@ -34,11 +35,9 @@ try {
   function Check($what,$ok){ if($ok){"ok    $what"}else{"FAIL  $what"; $script:fail++} }
   Shot '1-start'
   $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-  function Startup { (Get-ItemProperty $run -ErrorAction SilentlyContinue).BloodBind }
-  if(Startup){ 'skip  startup switch: you already use it, so it was left alone' } else {
+  function Startup { (Get-ItemProperty $run -ErrorAction SilentlyContinue).'BloodBind Test' }
     [U]::Click($h,925,266); Shot '1b-startup'; Check 'startup switch on' ((Startup) -eq "`"$Out\bloodbind-test.exe`" --engine")
     [U]::Click($h,925,266); Check 'startup switch off again' (-not (Startup))
-  }
   if(!$front){ throw 'the window is not in front, so no keys were sent; run this again without touching the PC' }
   [U]::Click($h,453,185); [U]::Key(0xA2,$true);[U]::Key(0xA0,$true);[U]::Key(0x7D,$true);[U]::Key(0x7D,$false);[U]::Key(0xA0,$false);[U]::Key(0xA2,$false)
   Shot '2-dialog'; [U]::Click($h,651,269)
@@ -61,4 +60,4 @@ try {
   Check 'closing the window leaves only the engine' ($p.HasExited -and @(Get-Process bloodbind-test).Count -eq 1)
   if($fail){"$fail FAILED"}else{'all window checks passed'}
   Get-Process bloodbind-test | ForEach-Object { "  pid $($_.Id): $([int]($_.PrivateMemorySize64/1MB)) MB" }
-} finally { if((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').BloodBind -like "*$Out*"){ Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' BloodBind }; Get-Process bloodbind-test -ErrorAction SilentlyContinue | Where-Object Path -eq "$Out\bloodbind-test.exe" | Stop-Process }
+} finally { if((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'BloodBind Test' -like "*$Out*"){ Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'BloodBind Test' }; Get-Process bloodbind-test -ErrorAction SilentlyContinue | Where-Object Path -eq "$Out\bloodbind-test.exe" | Stop-Process }
