@@ -1,6 +1,6 @@
 Package {
     name: "bloodbind"
-    version: "0.3.1"
+    version: "0.3.2"
     entry: "bloodbind.main"
     deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.app", allow_ffi: true }]
     ffi: Ffi {

@@ -47,6 +47,7 @@ try {
   Check 'starts with Windows by default' ((Startup) -eq "`"$app`" --engine")
   Check 'Start menu entry points to it' ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -eq $app)
   Check 'listed under installed apps' ((Get-ItemProperty "$cv\Uninstall\BloodBind Test").UninstallString -eq "`"$app`" --uninstall")
+  Check 'the publisher is shown' ((Get-ItemProperty "$cv\Uninstall\BloodBind Test").Publisher -eq '@reality_ckr' -and (Get-Item $app).VersionInfo.CompanyName -eq '@reality_ckr')
   Check 'MouseDeck settings carried over' ((Get-Content "$Out\local\Programs\BloodBind\bloodbind.json" -Raw | ConvertFrom-Json).profiles[0].name -eq 'Mine')
   Check 'one window and one engine' (@(Ours).Count -eq 2)
 

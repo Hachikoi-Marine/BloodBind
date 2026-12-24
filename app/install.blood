@@ -87,6 +87,7 @@ fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
 
     reg_text("DisplayName", "BloodBind")
     reg_text("DisplayIcon", exe)
+    reg_text("Publisher", "@reality_ckr")
     reg_text("DisplayVersion", VERSION)
     reg_text("InstallLocation", dir)
     reg_text("UninstallString", "\"$exe\" --uninstall")
