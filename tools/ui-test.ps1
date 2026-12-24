@@ -10,6 +10,12 @@ using System; using System.Runtime.InteropServices; using System.Threading;
 public static class U {
   [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
   [DllImport("user32")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public struct R { public int l,t,r,b; }
+  [DllImport("user32")] public static extern bool GetClientRect(IntPtr h, out R r);
+  [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int g, uint f);
+  public static string Size(IntPtr h){ R r; GetClientRect(h,out r); double s=GetDpiForWindow(h)/96.0; return Math.Round(r.r/s)+"x"+Math.Round(r.b/s); }
+  public static void Shrink(IntPtr h){ SetWindowPos(h,IntPtr.Zero,0,0,300,200,0x16); Thread.Sleep(400); }
   [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr h);
@@ -34,20 +40,24 @@ try {
   $fail=0
   function Check($what,$ok){ if($ok){"ok    $what"}else{"FAIL  $what"; $script:fail++} }
   Shot '1-start'
+  $r=New-Object U+R; [void][U]::GetWindowRect($h,[ref]$r)
+  [U]::Shrink($h); $n=[U]::Size($h); Shot '1a-smallest'; Check "smallest size ($n)" ($n -eq '820x360')
+  [U]::Click($h,125,265); $n=[U]::Size($h); Check "the extra-buttons keyboard makes room for itself ($n)" ($n -eq '978x644'); Shot '1a-keyboard'
+  [U]::Click($h,90,265); $n=[U]::Size($h); Shot '1a-hidden'; Check "hiding it gives the space back ($n)" ($n -eq '978x360'); [void][U]::SetWindowPos($h,[IntPtr]::Zero,0,0,$r.r-$r.l,$r.b-$r.t,0x16); Start-Sleep -Milliseconds 300
   $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
   function Startup { (Get-ItemProperty $run -ErrorAction SilentlyContinue).'BloodBind Test' }
     [U]::Click($h,925,266); Shot '1b-startup'; Check 'startup switch on' ((Startup) -eq "`"$Out\bloodbind-test.exe`" --engine")
     [U]::Click($h,925,266); Check 'startup switch off again' (-not (Startup))
   if(!$front){ throw 'the window is not in front, so no keys were sent; run this again without touching the PC' }
   [U]::Click($h,453,185); [U]::Key(0xA2,$true);[U]::Key(0xA0,$true);[U]::Key(0x7D,$true);[U]::Key(0x7D,$false);[U]::Key(0xA0,$false);[U]::Key(0xA2,$false)
-  Shot '2-dialog'; [U]::Click($h,651,269)
+  Shot '2-dialog'; [U]::Click($h,651,293)
   $b=(Json).profiles[0].binds; Check 'captured combination is saved' ($b.button -eq 'Mouse Back' -and $b.send -eq 'Ctrl+Shift+F14')
-  [U]::Click($h,453,185); [U]::Click($h,453,81); Shot '3-app'
-  [U]::Click($h,340,200); Start-Sleep -Milliseconds 1200; $d=[U]::FindWindow('#32770','Choose what to open'); Check 'Browse opens the file picker' ($d -ne [IntPtr]::Zero)
-  [void][U]::PostMessage($d,0x111,[IntPtr]2,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; [U]::Click($h,584,248)
+  [U]::Click($h,453,185); [U]::Click($h,453,105); Shot '3-app'
+  [U]::Click($h,340,224); Start-Sleep -Milliseconds 1200; $d=[U]::FindWindow('#32770','Choose what to open'); Check 'Browse opens the file picker' ($d -ne [IntPtr]::Zero)
+  [void][U]::PostMessage($d,0x111,[IntPtr]2,[IntPtr]::Zero); Start-Sleep -Milliseconds 500; [U]::Click($h,584,272)
   [U]::Click($h,904,104); [U]::Key(0x4A,$true);[U]::Key(0x4A,$false); Start-Sleep -Milliseconds 200; Shot '4-hotkey-letter'
   [U]::Key(0x86,$true);[U]::Key(0x86,$false); Start-Sleep -Milliseconds 200; Shot '5-hotkey'
-  [U]::Click($h,651,248); Check 'profile hotkey is saved' ((Json).next_profile -eq 'F23')
+  [U]::Click($h,651,272); Check 'profile hotkey is saved' ((Json).next_profile -eq 'F23')
   [U]::Click($h,125,265); Start-Sleep -Milliseconds 300
   [U]::Key(0x7C,$true); Start-Sleep -Milliseconds 200; Shot '6-keyboard-lit'; [U]::Key(0x7C,$false)
   [U]::Key(0x86,$true);[U]::Key(0x86,$false); Start-Sleep -Milliseconds 300; Shot '7-switched'

@@ -2,7 +2,7 @@
 /// you agree. Every check is a separate short-lived process, so the engine stays small.
 namespace bloodbind
 
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.3.1"
 const REPO: str = "Hachikoi-Marine/BloodBind"
 const SETUP: str = "BloodBind-Setup.exe"
 const URL_SLOT: u64 = 8
