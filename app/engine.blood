@@ -26,6 +26,8 @@ const HOUR_MS: u32 = 3600000
 pub const ENGINE_MUTEX: str = "Local\\BloodBindEngine"
 
 pub extern service Callbacks {
+    @c_symbol("bloodbind_apps_thread")
+    fn apps_thread() -> std.ffi.CFn<fn(u64) -> u32>
     @c_symbol("bloodbind_download_thread")
     fn download_thread() -> std.ffi.CFn<fn(u64) -> u32>
     @c_symbol("bloodbind_keyboard")

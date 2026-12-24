@@ -1,0 +1,65 @@
+/// The installed apps, for choosing one from a list. A thread reads them while the window stays live.
+namespace bloodbind
+
+const APP_BYTES: u64 = 5632
+const MAX_APPS: u64 = 512
+/// The UI library holds 256 pictures at once. Apps past this many go without an icon.
+const MAX_ICONS: u64 = 240
+/// Opens an installed app by its id, Store apps included.
+pub const APPS_FOLDER: str = "shell:AppsFolder\\"
+
+pub struct AppItem { name: str, id: str, key: str, icon: ui.ImageId = ui.ImageId.none() }
+
+pub struct AppList { block: u64 = 0, items: Vec<AppItem> = [], icons: u64 = 0, done: bool = false }
+
+@c_fn("bloodbind_apps_thread")
+fn apps_thread(at: u64) -> u32 {
+    provide { Win, std.Unsafe } { let _ = Win.list_apps(at, MAX_APPS.to_u32()); 0 }
+}
+
+/// Starts reading the list, the first time it is needed.
+pub fn AppList.start(mut l: AppList) needs { Win, Callbacks, std.Unsafe } {
+    if l.block != 0 { return }
+    l.block = Win.valloc(0, 16 + APP_BYTES * MAX_APPS, 0x3000, 4)
+    if l.block == 0 || Win.create_thread(0, 0, Callbacks.apps_thread(), l.block, 0, 0) == 0 { l.done = true }
+}
+
+pub fn AppList.loading(l: AppList) -> bool { l.block != 0 && !l.done }
+
+fn head(l: AppList, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(l.block + i * 4).read().to_u64() }
+
+/// Takes over what the thread has finished.
+pub fn AppList.pull(mut l: AppList, mut sh: ui.Window) needs { ui.WindowHost, std.Unsafe } {
+    let finished = head(l, 2) != 0
+    if l.items.is_empty() {
+        for i in 0..head(l, 0) {
+            let at = l.block + 16 + i * APP_BYTES
+            let name = read_wide(at, 127)
+            l.items.push(AppItem { key: std.text.lower(name), id: read_wide(at + 256, 511), name })
+        }
+    }
+    let ready = head(l, 1)
+    while l.icons < ready && l.icons < l.items.len() {
+        let at = l.block + 16 + l.icons * APP_BYTES
+        if l.icons < MAX_ICONS && std.ffi.MutPtr.from_raw<u32>(at + 1280).read() != 0 {
+            let p = std.ffi.Ptr.from_raw<u8>(at + 1536)
+            let pixels: Vec<u8> = []
+            for i in 0..4096u64 { pixels.push(p.read_at(i)) }
+            l.items[l.icons].icon = sh.upload_image(pixels, 32, 32)
+        }
+        l.icons += 1
+    }
+    if finished { l.done = true }
+}
+
+/// Something to open as typed, rather than the name of an app to look for.
+pub fn is_address(text: str) -> bool {
+    let t = std.text.lower(text.trim())
+    t.contains("\\") || t.contains("://") || t.starts_with("www.") || (t.contains(":") && !t.contains(" "))
+}
+
+/// Every word of the search has to be in the name, in any order.
+pub fn matches_search(key: str, query: str) -> bool {
+    for w in std.text.lower(query).split(" ") { if !key.contains(w) { return false } }
+    true
+}

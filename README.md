@@ -8,7 +8,7 @@ Run `BloodBind-Setup.exe` and click **Install**. After that, open BloodBind from
 
 To use it without installing, run it with `--portable`.
 
-- **Change a button:** click its card, press the keys you want, then Save. Or choose **Open an app**.
+- **Change a button:** click its card, press the keys you want, then Save. Or choose **Open an app** and pick one from the list of installed apps; type to search it. **Browse** finds any other file, and you can paste a folder or web address into the search field.
 - **More than two side buttons:** click **My mouse has more buttons**, press the button on your mouse, then click the key that lights up. If nothing lights up, set that button to an unused key such as F13 in the mouse maker's software first.
 - **Switch profile:** press Ctrl+Alt+Z. Keep Ctrl+Alt held and press Z again, hold Z, or turn the wheel to move through the list. Click the shortcut in the window to change it.
 - **Pause or quit:** right-click the mouse icon in the tray. Closing the window leaves your buttons working.
@@ -46,6 +46,7 @@ Quit from the tray and start again after editing it by hand.
 | `app/window.blood`, `app/keyboard.blood` | the settings window |
 | `app/install.blood`, `app/shortcut.c` | installing, updating and removing |
 | `app/update.blood`, `app/download.c` | finding and installing new releases |
+| `app/apps.blood`, `app/apps.c` | the list of installed apps |
 | `app/startup.blood` | starting with Windows |
 | `app/config.blood`, `app/keys.blood` | the settings file and key names |
 | `pkg/` | Blood's own UI library, v0.0.22 (MIT), included because `blood pkg add` fails with Git 2.56 on Windows. One line in `pkg/ui/win/shell_win.c` is changed, to show the icon |

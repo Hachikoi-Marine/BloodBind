@@ -9,6 +9,8 @@ pub struct Bind {
     button: str
     send: str = ""
     open: str = ""
+    /// What to call `open` when it is an app picked from the list.
+    name: str = ""
 }
 
 @derive(std.Json, Eq, Show)
@@ -57,11 +59,11 @@ pub fn Profile.find(p: Profile, vk: u32) -> Option<u64> {
 }
 
 /// Sets or, when both are empty, removes the action of a button.
-pub fn Profile.put(mut p: Profile, vk: u32, send: str, open: str) {
+pub fn Profile.put(mut p: Profile, vk: u32, send: str, open: str, label: str = "") {
     let name = key_name(vk)
     p.binds.retain { b => b.button != name }
     if send.is_empty() && open.is_empty() { return }
-    p.binds.push(Bind { button: move name, send: send.clone(), open: open.clone() })
+    p.binds.push(Bind { button: move name, send: send.clone(), open: open.clone(), name: label.clone() })
 }
 
 /// The last part of a path without its extension, for a short label.
@@ -78,6 +80,6 @@ pub fn short_target(path: str) -> str {
 pub fn Profile.label(p: Profile, vk: u32) -> str {
     match p.find(vk) {
         .None => ""
-        .Some(i) => if p.binds[i].open.is_empty() { p.binds[i].send.clone() } else { "Open ${short_target(p.binds[i].open)}" }
+        .Some(i) => if p.binds[i].open.is_empty() { p.binds[i].send.clone() } else if p.binds[i].name.is_empty() { "Open ${short_target(p.binds[i].open)}" } else { "Open ${p.binds[i].name}" }
     }
 }

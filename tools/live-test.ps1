@@ -5,11 +5,13 @@ $ErrorActionPreference='Stop'
 if (Get-Process bloodbind-test -ErrorAction SilentlyContinue) { throw 'another test is running' }
 $dir = Join-Path ([IO.Path]::GetTempPath()) "bloodbind-live-$PID"; New-Item -ItemType Directory $dir | Out-Null
 Copy-Item $Exe "$dir\bloodbind-test.exe"
+$all=(New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').Items()
+$classic,$store='*charmap.exe','Microsoft.WindowsCalculator_*' | ForEach-Object { $like=$_; 'shell:AppsFolder\\'+(($all | Where-Object Path -like $like | Select-Object -First 1).Path -replace '\\','\\') }
 @'
 { "next_profile": "F23", "profiles": [
  { "name": "A", "binds": [ {"button":"F13","send":"F20"}, {"button":"Mouse Back","send":"Ctrl+F22"} ] },
- { "name": "B", "binds": [ {"button":"F13","send":"F21"}, {"button":"F14","open":"MARKER"} ] } ] }
-'@.Replace('MARKER', "$dir\open me.cmd".Replace('\','\\')) | Set-Content "$dir\bloodbind.json"
+ { "name": "B", "binds": [ {"button":"F13","send":"F21"}, {"button":"F14","open":"MARKER"}, {"button":"F15","open":"CLASSIC"}, {"button":"F16","open":"STORE"} ] } ] }
+'@.Replace('CLASSIC',$classic).Replace('STORE',$store).Replace('MARKER', "$dir\open me.cmd".Replace('\','\\')) | Set-Content "$dir\bloodbind.json"
 Set-Content "$dir\open me.cmd" '@echo opened> "%~dp0opened.txt"'
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading; using System.Diagnostics;
@@ -47,6 +49,12 @@ try {
   [Live]::Key(0x7C,$true);[Live]::Key(0x7C,$false); Expect 'F13 sends F21 in profile B' '+84 -84'
   [Live]::Key(0x7D,$true);[Live]::Key(0x7D,$false);[Live]::Pump(1500)
   if(Test-Path "$dir\opened.txt"){'ok    a button opens a file'}else{'FAIL  a button opens a file'; $fail++}; [Live]::Take()|Out-Null
+  foreach($a in @(0x7E,'charmap','a classic app'),@(0x7F,'CalculatorApp','a Store app')){
+    if(Get-Process $a[1] -ErrorAction SilentlyContinue){ "skip  $($a[2]): $($a[1]) is already open"; continue }
+    [Live]::Key($a[0],$true);[Live]::Key($a[0],$false); $o=$null; for($i=0;$i -lt 60 -and !$o;$i++){ [Live]::Pump(100); $o=Get-Process $a[1] -ErrorAction SilentlyContinue }
+    if($o){"ok    a button opens $($a[2]) from the list"; [Live]::Pump(500); $o | Stop-Process}else{"FAIL  a button opens $($a[2])"; $fail++}
+  }
+  [Live]::Take()|Out-Null
   [Live]::Key(0x86,$true); for($i=0;$i -lt 2;$i++){[Live]::Pump(380);[Live]::Key(0x86,$true)}; [Live]::Key(0x86,$false); [Live]::Take()|Out-Null
   [Live]::Pump(200); $saved=(Get-Content "$dir\active-profile.txt").Trim()
   if($saved -eq '0'){'ok    holding the hotkey keeps stepping, and the choice is saved'}else{"FAIL  saved profile $saved, wanted 0"; $fail++}

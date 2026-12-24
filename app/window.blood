@@ -3,8 +3,9 @@ namespace bloodbind
 
 @derive(Copy, Eq) pub enum Tab { Keys, App }
 
-/// The open dialog. `target` is the button being changed, or 0 for the profile hotkey.
-pub struct Edit { target: u32, tab: Tab = .Keys, chosen: u32 = 0, live: u32 = 0, path: str = "" }
+/// The open dialog. `target` is the button being changed, or 0 for the profile hotkey. `path` is what
+/// to open and `name` its app name; `query` is the search text, and `first` leads the list.
+pub struct Edit { target: u32, tab: Tab = .Keys, chosen: u32 = 0, live: u32 = 0, path: str = "", name: str = "", query: str = "", first: str = "" }
 
 pub struct State {
     config: Config
@@ -14,6 +15,7 @@ pub struct State {
     keys_open: bool = false
     startup: bool = false
     update: u32 = 0
+    apps: AppList = AppList {}
     down: Vec<bool>
     edit: Option<Edit> = .None
     problem: str = ""
@@ -21,7 +23,7 @@ pub struct State {
 
 pub enum Msg {
     Toggle, Pick(u64), Add, Delete, Rename(str), Edit(u32), Keys(bool)
-    SetTab(Tab), Path(str), Browse, Save, Clear, Cancel, Beat, Startup, Update
+    SetTab(Tab), Search(str), PickApp(u64), AppsTick, Browse, Save, Clear, Cancel, Beat, Startup, Update
 }
 
 const PAPER_RGB: u32 = 0x0F0F11
@@ -121,7 +123,46 @@ fn can_save(e: Edit) -> bool {
     e.chosen != 0 && !(e.target == 0 && types_text(e.chosen))
 }
 
-fn dialog_body(e: Edit, bound: bool, mut v: ui.View<Msg>) {
+/// A search field over the installed apps. Paths and web addresses go in the same field.
+fn app_picker(e: Edit, apps: AppList, mut v: ui.View<Msg>) {
+    let muted = v.style(words(12.5, ui.FACE_REGULAR, MUTED_RGB))
+    v.row("find", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.field("search", "Search apps, or paste a path or web address", e.query, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(13.0, 0), e.query.is_empty())) }) { move t => Msg.Search(move t) }
+        v.button_styled("browse", "Browse\u{2026}", v.style(pill(false)), .Browse)
+    }
+    let frame = v.style(ui.Style { radius: 10.0, border_w: 1.0, pad: ui.Insets.all(4.0), clip_children: true, bg: .Some(rgb(0x111113)), border: .Some(rgb(LINE_RGB)) })
+    v.scroll("apps", ui.Box { h: .Fixed(118.0), style: frame }) { mut v =>
+        let typed = is_address(e.query)
+        let shown: u64 = 0
+        if !typed {
+            // What the button opens now comes first, so it is easy to see.
+            for i in 0..apps.items.len() { if e.query.is_empty() && apps.items[i].id == e.first { app_row(e, apps, i, mut v); shown += 1 } }
+            for i in 0..apps.items.len() {
+                if (e.query.is_empty() && apps.items[i].id == e.first) || !matches_search(apps.items[i].key, e.query) { continue }
+                app_row(e, apps, i, mut v)
+                shown += 1
+            }
+        }
+        if shown == 0 {
+            let line = if typed { "This opens exactly what you typed." }
+                else if apps.items.is_empty() && apps.loading() { "Loading your apps\u{2026}" }
+                else { "No app with that name. Try Browse, or paste its full path." }
+            v.col("note", ui.Box { pad: ui.Insets.all(10.0) }) { mut v => v.text("line", line, muted) }
+        }
+    }
+}
+
+fn app_row(e: Edit, apps: AppList, i: u64, mut v: ui.View<Msg>) {
+    let on = e.path == "$APPS_FOLDER${apps.items[i].id}"
+    let st = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(8.0, 6.0), bg: .Some(if on { rgb(RED_RGB) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if on { RED_RGB } else { 0x232327 })) })
+    v.row_ix(i, ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.PickApp(i))
+        v.image("icon", ui.Size { w: 20.0, h: 20.0 }, apps.items[i].icon)
+        v.text("name", apps.items[i].name, v.style(words(13.0, ui.FACE_REGULAR, if on { 0xFFFFFF } else { INK_RGB })))
+    }
+}
+
+fn dialog_body(e: Edit, apps: AppList, bound: bool, mut v: ui.View<Msg>) {
     let muted = v.style(words(12.5, ui.FACE_REGULAR, MUTED_RGB))
     if e.target != 0 {
         v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
@@ -143,11 +184,7 @@ fn dialog_body(e: Edit, bound: bool, mut v: ui.View<Msg>) {
             v.text("hint", "Not right? Press again to replace it.", muted)
         }
     } else {
-        v.field("path", "App, file, folder or web address", e.path, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(13.0, 0), e.path.is_empty())) }) { move t => Msg.Path(move t) }
-        v.row("pick", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.button_styled("browse", "Browse\u{2026}", v.style(pill(false)), .Browse)
-            v.text("hint", "You can also paste a folder or a web address.", muted)
-        }
+        app_picker(e, apps, mut v)
     }
     if e.target > VK_FORWARD {
         v.text("both", "This also changes ${key_name(e.target)} on your keyboard. Windows sees one key.", muted)
@@ -231,7 +268,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.edit is .Some(e) {
             let bound = e.target != 0 && !(s.config.profiles[s.active].find(e.target) is .None)
-            ui.kit.dialog(mut v, "edit", true, target_name(e.target), .Dark, .Cancel) { mut v => dialog_body(e, bound, mut v) }
+            ui.kit.dialog(mut v, "edit", true, target_name(e.target), .Dark, .Cancel) { mut v => dialog_body(e, s.apps, bound, mut v) }
         }
     }
 }
@@ -313,7 +350,7 @@ fn sync(mut s: State, mut seen: u32) -> bool needs { Win, std.Unsafe } {
         let state = rd(SHARED, W_CAP)
         let live = rd(SHARED, W_CAP_LIVE)
         if std.mem.replace(mut s.edit, .None) is .Some(e) {
-            s.edit = .Some(Edit { target: e.target, tab: e.tab, path: e.path.clone(), live, chosen: if state == CAP_DONE { result } else if live != 0 { 0 } else { e.chosen } })
+            s.edit = .Some(Edit { live, chosen: if state == CAP_DONE { result } else if live != 0 { 0 } else { e.chosen }, ..e.clone() })
         }
     }
     true
@@ -321,7 +358,7 @@ fn sync(mut s: State, mut seen: u32) -> bool needs { Win, std.Unsafe } {
 
 fn close_edit(mut s: State) needs { Win, std.Unsafe } { s.edit = .None; listen(false) }
 
-fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe } {
+fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
     match move msg {
         .Toggle => {
             if s.running {
@@ -353,7 +390,9 @@ fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe
             } else if s.config.profiles[s.active].find(vk) is .Some(i) {
                 e.path = s.config.profiles[s.active].binds[i].open.clone()
                 e.chosen = parse_chord(s.config.profiles[s.active].binds[i].send) ?? 0
-                if !e.path.is_empty() { e.tab = .App }
+                e.name = s.config.profiles[s.active].binds[i].name.clone()
+                if e.path.starts_with(APPS_FOLDER) { e.first = e.path[APPS_FOLDER.len()..e.path.len()].clone() } else { e.query = e.path.clone() }
+                if !e.path.is_empty() { e.tab = .App; s.apps.start() }
             }
             listen(e.tab is .Keys)
             s.edit = .Some(move e)
@@ -361,14 +400,26 @@ fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe
         .Keys(open) => { s.keys_open = open; resize_for_keys(open) }
         .SetTab(tab) => {
             listen(tab is .Keys)
-            if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab, chosen: e.chosen, path: e.path.clone() }) }
+            if tab is .App { s.apps.start() }
+            if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { tab, live: 0, ..e.clone() }) }
         }
-        .Path(path) => {
-            if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab: .App, chosen: e.chosen, path: move path }) }
+        .Search(text) => {
+            if std.mem.replace(mut s.edit, .None) is .Some(e) {
+                let path = if is_address(text) { text.clone() } else { "" }
+                s.edit = .Some(Edit { path, name: "", query: move text, ..e.clone() })
+            }
         }
+        .PickApp(i) => {
+            if i < s.apps.items.len() {
+                if std.mem.replace(mut s.edit, .None) is .Some(e) {
+                    s.edit = .Some(Edit { path: "$APPS_FOLDER${s.apps.items[i].id}", name: s.apps.items[i].name.clone(), ..e.clone() })
+                }
+            }
+        }
+        .AppsTick => {}
         .Browse => {
             if browse() is .Some(path) {
-                if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab: .App, chosen: e.chosen, path: path.clone() }) }
+                if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { path: path.clone(), name: "", query: path.clone(), ..e.clone() }) }
             }
         }
         .Save => {
@@ -376,7 +427,7 @@ fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe
                 if e.target == 0 {
                     s.config.next_profile = chord_text(e.chosen)
                 } else if e.tab is .App {
-                    s.config.profiles[s.active].put(e.target, "", e.path.trim().replace("\"", ""))
+                    s.config.profiles[s.active].put(e.target, "", e.path.trim().replace("\"", ""), e.name)
                 } else {
                     s.config.profiles[s.active].put(e.target, chord_text(e.chosen), "")
                 }
@@ -400,7 +451,7 @@ fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe
     }
 }
 
-pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
+pub fn run_window() -> u8 needs { std.sys.Fs, Win, Callbacks, ui.WindowHost, std.Unsafe } {
     let already = our_window()
     if already != 0 { let _ = Win.set_foreground(already); return 0 }
     let dir = exe_dir()
@@ -430,10 +481,15 @@ pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
                     min: .Some(ui.app.Size { w: min_w, h: 360.0 })
                 } })
                 if s.edit is .Some(e) { if e.tab is .Keys { sh.every("beat", std.time.millis(400), .Beat) } }
+                if s.apps.loading() { sh.every("apps", std.time.millis(60), .AppsTick) }
             },
             { _id, s, mut v => draw(s, mut v) },
             { mut s, move msg, mut _cmds => on(mut s, move msg, dir) },
         )
+        if going && s.apps.loading() {
+            let _ = r.with_window(ui.app.MAIN) { mut sh => s.apps.pull(mut sh) }
+            r.invalidate_all()
+        }
     }
     listen(false)
     wr(SHARED, W_UI, 0)

@@ -205,3 +205,21 @@ test "a release needs a version and the setup file's fingerprint" {
     assert read_release("{\"message\":\"API rate limit exceeded\"}") is .None
     assert read_release("") is .None
 }
+
+test "the search field tells app names from addresses" {
+    for t in ["C:\\Windows\\notepad.exe", "\\\\server\\share", "https://example.com", "www.example.com", "mailto:a@b.c", " D: ", "ms-settings://x"] { assert is_address(t) }
+    for t in ["", "note", "visual studio", "7-zip", "c", "app: name"] { assert !is_address(t) }
+    assert matches_search("visual studio code", "Code vis")
+    assert matches_search("visual studio code", "")
+    assert matches_search("visual studio code", "code ")
+    assert !matches_search("visual studio code", "codex")
+}
+
+test "an app's name is kept with it, and older settings still load" {
+    let old = Config.parse("{\"next_profile\":\"F23\",\"profiles\":[{\"name\":\"A\",\"binds\":[{\"button\":\"F13\",\"send\":\"\",\"open\":\"C:\\\\x\\\\tool.exe\"}]}]}") ?? Config.starter()
+    assert old.profiles[0].binds[0].name == ""
+    old.profiles[0].put(VK_BACK, "", "shell:AppsFolder\\Some.App_1!App", "Some App")
+    let again = Config.parse(old.text()) ?? Config.starter()
+    assert again.profiles[0].label(VK_BACK) == "Open Some App"
+    assert again == old
+}

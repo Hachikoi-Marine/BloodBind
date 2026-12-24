@@ -102,6 +102,7 @@ pub extern service Win {
     fn remove_dir(path: u64) -> i32 = "RemoveDirectoryW"
     fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodbind_shortcut"
     fn download(url: u64, file: u64) -> i32 = "bloodbind_download"
+    fn list_apps(at: u64, cap: u32) -> i32 = "bloodbind_apps"
     fn message_box(hwnd: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
 }
 
