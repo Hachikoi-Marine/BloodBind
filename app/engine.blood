@@ -1,0 +1,338 @@
+/// The background half: one thread that owns the hooks and does nothing slow, and one that opens
+/// apps, reads settings, and draws the tray icon and the profile switcher.
+namespace bloodbind
+
+const MAGIC: u64 = 0x4D44_4B21
+const WM_TIMER: u32 = 0x0113
+const WM_APP: u32 = 0x8000
+/// Hook thread: carry out a verdict (wparam act, lparam arg).
+const TO_ACT: u32 = 0x8001
+/// Worker thread.
+pub const TO_OPEN: u32 = 0x8002
+pub const TO_RELOAD: u32 = 0x8003
+pub const TO_SHOW: u32 = 0x8004
+pub const TO_HIDE: u32 = 0x8005
+pub const TO_QUIT: u32 = 0x8006
+pub const TO_SAVE_ACTIVE: u32 = 0x8007
+const TO_TRAY: u32 = 0x8010
+
+const WM_QUIT: u32 = 0x0012
+const LEFT_UP: u64 = 0x0202
+const RIGHT_UP: u64 = 0x0205
+
+pub const ENGINE_MUTEX: str = "Local\\BloodBindEngine"
+
+pub extern service Callbacks {
+    @c_symbol("bloodbind_keyboard")
+    fn keyboard() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>
+    @c_symbol("bloodbind_mouse")
+    fn mouse() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>
+    @c_symbol("bloodbind_hook_thread")
+    fn hook_thread() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("bloodbind_window")
+    fn window() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i64>
+}
+
+fn held(vk: i32) -> bool needs { Win } { Win.key_state(vk) < 0 }
+
+fn mods_now() -> u32 needs { Win } {
+    let m: u32 = 0
+    if held(0x11) { m = m | CTRL }
+    if held(0x12) { m = m | ALT }
+    if held(0x10) { m = m | SHIFT }
+    if held(0x5B) || held(0x5C) { m = m | WIN }
+    m
+}
+
+fn window_focused() -> bool needs { Win, std.Unsafe } {
+    let ui = rd(SHARED, W_UI)
+    ui != 0 && Win.window_thread(Win.foreground(), 0) == ui
+}
+
+/// Tells an open settings window that something it shows has changed.
+fn wake_window() needs { Win, std.Unsafe } {
+    let ui = rd(SHARED, W_UI)
+    if ui != 0 {
+        wr(SHARED, W_SEQ, (rd(SHARED, W_SEQ) + 1) & 0xFFFFFF)
+        let _ = Win.post_thread(ui, 0, 0, 0)
+    }
+}
+
+/// Hands work to the hook thread's own queue and answers Windows at once.
+fn finish(v: Verdict, code: i32, w: u64, l: u64) -> i64 needs { Win, std.Unsafe } {
+    if v.act != ACT_NONE { let _ = Win.post_thread(rd(SHARED, W_HOOK), TO_ACT, v.act.to_u64(), v.arg.to_u64()) }
+    if v.hide { let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_HIDE, 0, 0) }
+    if v.wake { wake_window() }
+    if v.swallow { 1 } else { Win.call_next(0, code, w, l) }
+}
+
+@c_fn("bloodbind_keyboard")
+fn on_keyboard(code: i32, w: u64, l: u64) -> i64 {
+    provide { Win, std.Unsafe } {
+        if code != 0 { return Win.call_next(0, code, w, l) }
+        if std.ffi.Ptr.from_raw<u64>(l + 16).read() == MAGIC { return Win.call_next(0, code, w, l) }
+        let vk = std.ffi.Ptr.from_raw<u32>(l).read()
+        let down = w == 0x100 || w == 0x104
+        let v = decide(SHARED, Event { vk, down, mods: mods_now(), focused: window_focused(), now: Win.ticks().to_u32() })
+        finish(v, code, w, l)
+    }
+}
+
+@c_fn("bloodbind_mouse")
+fn on_mouse(code: i32, w: u64, l: u64) -> i64 {
+    provide { Win, std.Unsafe } {
+        // Movement and the main two buttons leave straight away.
+        if code != 0 || w < 0x207 || w > 0x20C { return Win.call_next(0, code, w, l) }
+        if std.ffi.Ptr.from_raw<u64>(l + 24).read() == MAGIC { return Win.call_next(0, code, w, l) }
+        let high = std.ffi.Ptr.from_raw<u32>(l + 8).read() >> 16
+        if w == 0x20A { return finish(decide_wheel(SHARED, high < 0x8000), code, w, l) }
+        let vk = if w == 0x207 || w == 0x208 { VK_MIDDLE } else if high == 1 { VK_BACK } else if high == 2 { VK_FORWARD } else { 0u32 }
+        let down = w == 0x207 || w == 0x20B
+        let v = decide(SHARED, Event { vk, down, mods: mods_now(), focused: window_focused(), now: Win.ticks().to_u32() })
+        finish(v, code, w, l)
+    }
+}
+
+/// Keys on the right-hand blocks need the "extended" flag to be told apart from the number pad.
+fn extended(vk: u32) -> bool {
+    (vk >= 0x21 && vk <= 0x28) || vk == 0x2C || vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D
+        || vk == 0x6F || vk == 0x90 || vk == 0xA3 || vk == 0xA5 || (vk >= 0xA6 && vk <= 0xB7)
+}
+
+fn send_key(vk: u32, down: bool) needs { Win } {
+    let up: u64 = if down { 0 } else { 2 }
+    if vk == VK_MIDDLE {
+        let flag: u64 = if down { 0x20 } else { 0x40 }
+        let _ = Win.send_input(1, Input { q2: flag << 32, q4: MAGIC }, 40)
+        return
+    }
+    if vk == VK_BACK || vk == VK_FORWARD {
+        let flag: u64 = if down { 0x80 } else { 0x100 }
+        let which: u64 = if vk == VK_BACK { 1 } else { 2 }
+        let _ = Win.send_input(1, Input { q2: which | (flag << 32), q4: MAGIC }, 40)
+        return
+    }
+    let scan = Win.map_key(vk, 0).to_u64() & 0xFF
+    let ext: u64 = if extended(vk) { 1 } else { 0 }
+    let _ = Win.send_input(1, Input { q0: 1, q1: vk.to_u64() | (scan << 16) | ((up | ext) << 32), q3: MAGIC }, 40)
+}
+
+fn send_chord(p: u32, down: bool) needs { Win } {
+    let mods = mods_of(p)
+    if down {
+        if mods & CTRL != 0 { send_key(0xA2, true) }
+        if mods & ALT != 0 { send_key(0xA4, true) }
+        if mods & SHIFT != 0 { send_key(0xA0, true) }
+        if mods & WIN != 0 { send_key(0x5B, true) }
+        send_key(vk_of(p), true)
+    } else {
+        send_key(vk_of(p), false)
+        if mods & WIN != 0 { send_key(0x5B, false) }
+        if mods & SHIFT != 0 { send_key(0xA0, false) }
+        if mods & ALT != 0 { send_key(0xA4, false) }
+        if mods & CTRL != 0 { send_key(0xA2, false) }
+    }
+}
+
+@c_fn("bloodbind_hook_thread")
+fn hook_thread(_arg: u64) -> u32 {
+    provide { Win, Callbacks, std.Unsafe } {
+        let m = Msg32 {}
+        let _ = Win.peek(mut m, 0, 0, 0, 0)
+        let module = Win.module(0)
+        let k = Win.hook(13, Callbacks.keyboard(), module, 0)
+        let p = Win.hook(14, Callbacks.mouse(), module, 0)
+        if k == 0 || p == 0 {
+            let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_QUIT, 1, 0)
+            return 1
+        }
+        wr(SHARED, W_HOOK, Win.thread_id())
+        while Win.get_message(mut m, 0, 0, 0) > 0 {
+            if m.message != TO_ACT { continue }
+            let arg = m.lparam.to_u32()
+            let worker = rd(SHARED, W_WORKER)
+            match m.wparam.to_u32() {
+                ACT_PRESS => send_chord(arg, true)
+                ACT_RELEASE => send_chord(arg, false)
+                ACT_OPEN => { let _ = Win.post_thread(worker, TO_OPEN, m.lparam, 0) }
+                ACT_SHOW => {
+                    // An unused key, so letting go of Alt or Win afterwards opens no menu.
+                    send_key(0xE8, true)
+                    send_key(0xE8, false)
+                    let _ = Win.post_thread(worker, TO_SHOW, 0, 0)
+                }
+                _ => {}
+            }
+        }
+        // Let go of anything still pressed before the hooks disappear.
+        for vk in 0..256u64 {
+            let h = rd(SHARED, W_HELD + vk)
+            if kind_of(h) == DO_KEYS { send_chord(h, false); wr(SHARED, W_HELD + vk, 0) }
+        }
+        let _ = Win.unhook(k)
+        let _ = Win.unhook(p)
+        wr(SHARED, W_HOOK, 0)
+        0
+    }
+}
+
+@c_fn("bloodbind_window")
+fn on_window(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 {
+    provide { Win } {
+        if msg == TO_TRAY {
+            let _ = Win.post_thread(Win.thread_id(), TO_TRAY, w, l)
+            return 0
+        }
+        Win.def_proc(hwnd, msg, w, l)
+    }
+}
+
+/// Loads a profile set into the tables the hook reads.
+fn fill_tables(c: Config) needs { std.Unsafe } {
+    for p in 0..c.profiles.len() {
+        for vk in 0..256u32 {
+            let action = match c.profiles[p].find(vk) { .Some(i) => c.profiles[p].binds[i].action(), .None => 0u32 }
+            wr(SHARED, table_at(p.to_u32(), vk), action)
+        }
+    }
+    wr(SHARED, W_COUNT, c.profiles.len().to_u32())
+    if rd(SHARED, W_ACTIVE) >= c.profiles.len().to_u32() { wr(SHARED, W_ACTIVE, 0) }
+    wr(SHARED, W_HOT, parse_chord(c.next_profile) ?? 0)
+}
+
+/// The settings on disk, or the starter set when there are none yet. `.None` when unreadable.
+pub fn load_config(dir: str) -> Option<Config> needs { std.sys.Fs } {
+    let path = "${dir}bloodbind.json"
+    if !(std.sys.Fs.exists(path) ?? true) {
+        let c = Config.starter()
+        let _ = save_config(dir, c)
+        return .Some(move c)
+    }
+    Config.parse(std.sys.Fs.read_text(path) ?? "")
+}
+
+pub fn save_config(dir: str, c: Config) -> bool needs { std.sys.Fs } {
+    try { std.sys.write_text("${dir}bloodbind.json", c.text())?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn save_active(dir: str) needs { std.sys.Fs, std.Unsafe } {
+    let _ = try { std.sys.write_text("${dir}active-profile.txt", "${rd(SHARED, W_ACTIVE)}\n")?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The program's own icon, at the size the tray uses.
+fn tray_icon() -> u64 needs { Win } { Win.load_image(Win.module(0), 1, 1, Win.metric(49), Win.metric(50), 0) }
+
+fn tray_data(hwnd: u64, icon: u64) -> u64 needs { Win, std.Unsafe } {
+    let at = SCRATCH + 5 * 8192
+    zero(at, 976)
+    poke32(at, 976)
+    poke64(at + 8, hwnd)
+    poke32(at + 16, 1)
+    poke32(at + 20, 7)
+    poke32(at + 24, TO_TRAY)
+    poke64(at + 32, icon)
+    let tip = std.sys.utf8_to_utf16_nul("BloodBind")
+    let p = std.ffi.MutPtr.from_raw<u16>(at + 40)
+    for i in 0..tip.len() { p.write_at(i, tip[i]) }
+    at
+}
+
+fn open_target(target: str) needs { Win, std.Unsafe } {
+    let r = Win.shell_open(0, 0, wide(0, target), 0, 0, 1)
+    if r <= 32 { complain("Couldn't open this. It may have moved:\n\n$target") }
+}
+
+fn tray_menu(hwnd: u64) -> i32 needs { Win, std.Unsafe } {
+    let menu = Win.popup_menu()
+    let on = rd(SHARED, W_ENABLED) != 0
+    let _ = Win.add_item(menu, 0, 1, wide(0, "Open BloodBind"))
+    let _ = Win.add_item(menu, 0, 2, wide(1, if on { "Pause" } else { "Resume" }))
+    let _ = Win.add_item(menu, 0x800, 0, 0)
+    let _ = Win.add_item(menu, 0, 3, wide(2, "Quit"))
+    let p = Point32 {}
+    let _ = Win.cursor_pos(mut p)
+    let _ = Win.set_foreground(hwnd)
+    let picked = Win.track_menu(menu, 0x180, p.x, p.y, 0, hwnd, 0)
+    let _ = Win.destroy_menu(menu)
+    picked
+}
+
+pub fn run_engine() -> u8 needs { std.sys.Fs, Win, Callbacks, std.Unsafe } {
+    let _ = Win.create_mutex(0, 1, wide(0, ENGINE_MUTEX))
+    if Win.last_error() == 183 { return 0 }
+    let dir = exe_dir()
+
+    for i in W_DOWN..W_TABLES { wr(SHARED, i, 0) }
+    for i in W_CAP_BEAT..W_SEQ { wr(SHARED, i, 0) }
+    wr(SHARED, W_OPEN, 0)
+    wr(SHARED, W_WORKER, Win.thread_id())
+    wr(SHARED, W_ENABLED, 1)
+    let last = std.sys.Fs.read_text("${dir}active-profile.txt") ?? "0"
+    wr(SHARED, W_ACTIVE, (std.num.parse_u64(last.trim()) ?? 0).to_u32())
+    // An unreadable file changes nothing: every button stays as it is.
+    let config = load_config(dir) ?? Config { next_profile: "Ctrl+Alt+Z", profiles: [Profile { name: "Default", binds: [] }] }
+    fill_tables(config)
+
+    let class = WndClass { proc: Callbacks.window().raw(), instance: Win.module(0), name: wide(7, "BloodBindHost") }
+    let _ = Win.register_class(class)
+    // On top, never focused, not in the taskbar, clicks pass through.
+    let hud = Win.create_window(0x080800A8, wide(7, "BloodBindHost"), wide(6, ""), 0x80000000, 0, 0, 10, 10, 0, 0, Win.module(0), 0)
+    let _ = Win.layered(hud, 0, 244, 2)
+    poke32(SCRATCH, 2)
+    let _ = Win.dwm_set(hud, 33, SCRATCH, 4)
+    let icon = tray_icon()
+    let _ = Win.tray(0, tray_data(hud, icon))
+
+    let m = Msg32 {}
+    let _ = Win.peek(mut m, 0, 0, 0, 0)
+    let thread = Win.create_thread(0, 0, Callbacks.hook_thread(), 0, 0, 0)
+    let timer: u64 = 0
+    let code: u8 = 0
+    while Win.get_message(mut m, 0, 0, 0) > 0 {
+        if m.hwnd != 0 { let _ = Win.dispatch(m); continue }
+        match m.message {
+            TO_OPEN => {
+                let vk = (m.wparam & 0xFFFF).to_u32()
+                let p = m.wparam >> 16
+                if p < config.profiles.len() {
+                    if config.profiles[p].find(vk) is .Some(i) { open_target(config.profiles[p].binds[i].open) }
+                }
+            }
+            TO_RELOAD => {
+                if load_config(dir) is .Some(fresh) { fill_tables(fresh); config = fresh.clone() }
+                wake_window()
+            }
+            TO_SHOW => {
+                if timer != 0 { let _ = Win.kill_timer(0, timer); timer = 0 }
+                show_switcher(hud, config, rd(SHARED, W_ACTIVE).to_u64())
+            }
+            TO_HIDE => {
+                // Long enough to read after a quick tap.
+                if timer != 0 { let _ = Win.kill_timer(0, timer) }
+                timer = Win.set_timer(0, 0, 700, 0)
+                save_active(dir)
+            }
+            TO_SAVE_ACTIVE => save_active(dir)
+            WM_TIMER => {
+                if timer != 0 { let _ = Win.kill_timer(0, timer); timer = 0 }
+                let _ = Win.show_window(hud, 0)
+            }
+            TO_TRAY => {
+                let event = m.lparam & 0xFFFF
+                let pick: i32 = if event == LEFT_UP { 1 } else if event == RIGHT_UP { tray_menu(hud) } else { 0 }
+                if pick == 1 { let _ = Win.shell_open(0, 0, wide(0, exe_path()), 0, 0, 1) }
+                if pick == 2 { wr(SHARED, W_ENABLED, rd(SHARED, W_ENABLED) ^ 1); wake_window() }
+                if pick == 3 { break }
+            }
+            TO_QUIT => { code = m.wparam.to_u8(); break }
+            _ => {}
+        }
+    }
+    let _ = Win.post_thread(rd(SHARED, W_HOOK), WM_QUIT, 0, 0)
+    let _ = Win.wait(thread, 1000)
+    let _ = Win.tray(2, tray_data(hud, icon))
+    wr(SHARED, W_WORKER, 0)
+    wake_window()
+    if code != 0 { complain("Windows refused the mouse and keyboard hooks, so BloodBind can't run.") }
+    code
+}

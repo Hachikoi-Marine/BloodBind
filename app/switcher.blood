@@ -1,0 +1,60 @@
+/// The profile list that appears while you switch.
+namespace bloodbind
+
+/// Windows colours are blue, green, red.
+const INK: u32 = 0xF5F4F4
+const DIM: u32 = 0xAAA1A1
+const PAPER: u32 = 0x1B1818
+const ACCENT: u32 = 0x4D48E5
+
+fn px(pt: i32, dpi: u32) -> i32 { pt * dpi.to_i32() / 96 }
+
+pub fn show_switcher(hwnd: u64, c: Config, active: u64) needs { Win, std.Unsafe } {
+    let at = Point32 {}
+    let _ = Win.cursor_pos(mut at)
+    let where_ = at.x.to_u32().to_u64() | (at.y.to_u32().to_u64() << 32)
+    let monitor = Win.monitor_at(where_, 2)
+    let info = Monitor {}
+    let _ = Win.monitor_info(monitor, mut info)
+    poke32(SCRATCH, 96)
+    let _ = Win.monitor_dpi(monitor, 0, SCRATCH, SCRATCH + 4)
+    let dpi = std.ffi.MutPtr.from_raw<u32>(SCRATCH).read()
+
+    let row = px(40, dpi)
+    let pad = px(8, dpi)
+    let w = px(280, dpi)
+    let h = row * c.profiles.len().to_i32() + pad * 2
+    let x = (info.work.left + info.work.right - w) / 2
+    let y = (info.work.top + info.work.bottom - h) / 2
+    // Topmost, without taking focus, shown.
+    let _ = Win.set_pos(hwnd, std.u64.MAX, x, y, w, h, 0x50)
+
+    let dc = Win.get_dc(hwnd)
+    let mem = Win.mem_dc(dc)
+    let bmp = Win.mem_bitmap(dc, w, h)
+    let old_bmp = Win.select(mem, bmp)
+    let paper = Win.brush(PAPER)
+    let accent = Win.brush(ACCENT)
+    let _ = Win.fill(mem, Rect32 { right: w, bottom: h }, paper)
+    let face = Win.font(-px(15, dpi), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, wide(6, "Segoe UI Variable Text"))
+    let old_font = Win.select(mem, face)
+    let _ = Win.back_mode(mem, 1)
+    for i in 0..c.profiles.len() {
+        let top = pad + row * i.to_i32()
+        let r = Rect32 { left: pad, top, right: w - pad, bottom: top + row }
+        if i == active { let _ = Win.fill(mem, r, accent) }
+        let _ = Win.text_color(mem, if i == active { INK } else { DIM })
+        let text_at = Rect32 { left: r.left + px(14, dpi), right: r.right - px(14, dpi), ..r }
+        // One line, centred vertically, cut with dots, "&" kept as written.
+        let _ = Win.draw_text(mem, wide(0, c.profiles[i].name), -1, mut text_at, 0x8824)
+    }
+    let _ = Win.blit(dc, 0, 0, w, h, mem, 0, 0, 0x00CC0020)
+    let _ = Win.select(mem, old_font)
+    let _ = Win.select(mem, old_bmp)
+    let _ = Win.delete_obj(face)
+    let _ = Win.delete_obj(paper)
+    let _ = Win.delete_obj(accent)
+    let _ = Win.delete_obj(bmp)
+    let _ = Win.delete_dc(mem)
+    let _ = Win.release_dc(hwnd, dc)
+}

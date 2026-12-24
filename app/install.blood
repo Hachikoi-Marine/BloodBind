@@ -1,0 +1,178 @@
+/// Installing and removing. The program is its own installer: opened from anywhere but its
+/// installed folder, it offers to install itself.
+namespace bloodbind
+
+const UNINSTALL: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BloodBind"
+const VERSION: str = "0.2.0"
+const WM_CLOSE: u32 = 0x0010
+
+fn install_dir() -> str needs { Win, std.Unsafe } { "${env_text("LOCALAPPDATA")}\\Programs\\BloodBind\\" }
+fn installed_exe() -> str needs { Win, std.Unsafe } { "${install_dir()}BloodBind.exe" }
+fn shortcut_path() -> str needs { Win, std.Unsafe } {
+    "${env_text("APPDATA")}\\Microsoft\\Windows\\Start Menu\\Programs\\BloodBind.lnk"
+}
+
+/// True for the installed copy, and for one used in place, which has its settings beside it.
+pub fn at_home() -> bool needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = exe_dir()
+    std.text.eq_ignore_ascii_case(dir, install_dir()) || (std.sys.Fs.exists("${dir}bloodbind.json") ?? false)
+}
+
+/// Closes the settings window and the engine, and waits for the engine to let go of the mouse.
+fn stop_running() needs { Win, std.Unsafe } {
+    let window = our_window()
+    if window != 0 { let _ = Win.post(window, WM_CLOSE, 0, 0) }
+    let worker = rd(SHARED, W_WORKER)
+    if worker != 0 { let _ = Win.post_thread(worker, TO_QUIT, 0, 0) }
+    for _ in 0..150u64 {
+        let m = Win.open_mutex(0x100000, 0, wide(0, ENGINE_MUTEX))
+        if m == 0 && our_window() == 0 { return }
+        if m != 0 { let _ = Win.close(m) }
+        Win.sleep(20)
+    }
+}
+
+/// The program was called MouseDeck at first. Stops that one and takes over its startup entry.
+fn retire_old_name() needs { Win, std.Unsafe } {
+    let window = Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, "MouseDeck"))
+    if window != 0 { let _ = Win.post(window, WM_CLOSE, 0, 0) }
+    let host = Win.find_window(0, 0, wide(4, "MouseDeckHost"), 0)
+    if host != 0 { let _ = Win.post_thread(Win.window_thread(host, 0), TO_QUIT, 0, 0) }
+    let _ = Win.reg_delete(CURRENT_USER, wide(0, RUN), wide(1, "MouseDeck"))
+}
+
+/// The folder MouseDeck used to start from, or "".
+fn old_folder() -> str needs { Win, std.Unsafe } {
+    let size = SCRATCH + 7 * 8192
+    let data = SCRATCH + 3 * 8192
+    poke32(size, 8000)
+    if Win.reg_get(CURRENT_USER, wide(0, RUN), wide(1, "MouseDeck"), 2, 0, data, size) != 0 { return "" }
+    folder_of(read_wide(data, 4000).replace("\"", ""))
+}
+
+fn copy(from: str, to: str, keep: bool) -> bool needs { Win, std.Unsafe } {
+    Win.copy_file(wide(0, from), wide(1, to), if keep { 1 } else { 0 }) != 0
+}
+
+fn reg_text(name: str, text: str) needs { Win, std.Unsafe } {
+    let bytes = (std.sys.utf8_to_utf16_nul(text).len() * 2).to_u32()
+    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, name), 1, wide(2, text), bytes)
+}
+
+/// Installs or updates. Returns what went wrong, or "".
+fn install(startup: bool) -> str needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = install_dir()
+    let exe = installed_exe()
+    let made = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    if !made { return "Couldn't create $dir" }
+    stop_running()
+    // The old file stays locked for a moment after its program ends.
+    let copied = false
+    for _ in 0..50u64 {
+        if copy(exe_path(), exe, false) { copied = true; break }
+        Win.sleep(100)
+    }
+    if !copied { return "Couldn't copy BloodBind into place. Quit it from the tray, then try again." }
+    // Settings from before the new name. Never replaces settings that are already there.
+    if !copy("${exe_dir()}mousedeck.json", "${dir}bloodbind.json", true) {
+        let old = old_folder()
+        if !old.is_empty() { let _ = copy("${old}mousedeck.json", "${dir}bloodbind.json", true) }
+    }
+    // The tests run beside a real MouseDeck and leave it alone.
+    if env_text("BLOODBIND_TEST").is_empty() { retire_old_name() }
+
+    reg_text("DisplayName", "BloodBind")
+    reg_text("DisplayIcon", exe)
+    reg_text("DisplayVersion", VERSION)
+    reg_text("InstallLocation", dir)
+    reg_text("UninstallString", "\"$exe\" --uninstall")
+    let one = SCRATCH + 3 * 8192
+    poke32(one, 1)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, "NoModify"), 4, one, 4)
+    let _ = Win.reg_set(CURRENT_USER, wide(0, UNINSTALL), wide(1, "NoRepair"), 4, one, 4)
+    if !set_start_with_windows(exe, startup) { return "Installed, but Windows didn't allow the startup setting." }
+    if Win.shortcut(wide(0, shortcut_path()), wide(1, exe), wide(2, "Remap your mouse buttons")) == 0 {
+        return "Installed, but Windows didn't allow the Start menu entry."
+    }
+    ""
+}
+
+pub fn run_uninstall() -> u8 needs { std.sys.Fs, Win, std.Unsafe } {
+    let dir = install_dir()
+    if !std.text.eq_ignore_ascii_case(exe_dir(), dir) { complain("This copy of BloodBind isn't installed."); return 1 }
+    if Win.message_box(0, wide(1, "Remove BloodBind and its settings?"), wide(2, "BloodBind"), 0x24) != 6 { return 0 }
+    stop_running()
+    let _ = set_start_with_windows(installed_exe(), false)
+    let _ = Win.reg_delete_tree(CURRENT_USER, wide(0, UNINSTALL))
+    let _ = std.sys.Fs.remove(shortcut_path()) ?? ()
+    let _ = std.sys.Fs.remove("${dir}bloodbind.json") ?? ()
+    let _ = std.sys.Fs.remove("${dir}active-profile.txt") ?? ()
+    // A running program can't delete its own file, but it can move it out of the way.
+    let _ = std.sys.Fs.rename(installed_exe(), "${env_text("TEMP")}\\BloodBind-removed-${Win.ticks()}.tmp") ?? ()
+    let _ = Win.remove_dir(wide(0, dir))
+    let _ = Win.message_box(0, wide(1, "BloodBind has been removed."), wide(2, "BloodBind"), 0x40)
+    0
+}
+
+struct Setup { startup: bool = true, update: bool = false, problem: str = "", logo: ui.ImageId = ui.ImageId.none(), done: bool = false }
+enum Step { Go, Startup }
+
+const LOGO_W: u64 = 480
+const LOGO_H: u64 = 429
+
+/// The logo's pixels, which build.ps1 puts inside the program.
+fn logo_pixels() -> Vec<u8> needs { Win, std.Unsafe } {
+    let out: Vec<u8> = []
+    let res = Win.find_resource(0, 2, 10)
+    if res == 0 || Win.resource_size(0, res).to_u64() != LOGO_W * LOGO_H * 4 { return out }
+    let p = std.ffi.Ptr.from_raw<u8>(Win.lock_resource(Win.load_resource(0, res)))
+    for i in 0..LOGO_W * LOGO_H * 4 { out.push(p.read_at(i)) }
+    out
+}
+
+fn draw_setup(s: Setup, mut v: ui.View<Step>) {
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 20.0, align: .Center, style: root }) { mut v =>
+        v.image("logo", ui.Size { w: 240.0, h: 214.5 }, s.logo)
+        let line = if !s.problem.is_empty() { s.problem.clone() }
+            else if s.update { "BloodBind is already installed. Your settings are kept." }
+            else { "Your mouse buttons, your way." }
+        v.text("line", line, v.style(words(13.0, ui.FACE_REGULAR, MUTED_RGB)))
+        v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
+            ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
+        }
+        v.button_styled("go", if s.update { "Update" } else { "Install" }, v.style(pill(true)), .Go)
+    }
+}
+
+pub fn run_setup() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
+    let exe = installed_exe()
+    let update = std.sys.Fs.exists(exe) ?? false
+    // On for a new install; an update keeps what you chose.
+    let s = Setup { update, startup: !update || starts_with_windows(exe) }
+    let r = ui.app.Runner.open<ui.app.Main, Step>()
+    defer r.close()
+    let going = true
+    let loaded = false
+    while going && !s.done {
+        going = r.next(
+            mut s,
+            { _s, mut sh => sh.window(ui.app.MAIN, "Install BloodBind", 420.0, 420.0) },
+            { _id, s, mut v => draw_setup(s, mut v) },
+            { mut s, move msg, mut _cmds => match move msg {
+                .Startup => { s.startup = !s.startup }
+                .Go => { s.problem = install(s.startup); s.done = s.problem.is_empty() }
+            } },
+        )
+        if going && !loaded {
+            loaded = true
+            let pixels = logo_pixels()
+            let id = ui.ImageId.none()
+            if pixels.len() > 0 { let _ = r.with_window(ui.app.MAIN) { mut sh => id = sh.upload_image(pixels, LOGO_W, LOGO_H) } }
+            s.logo = id
+            r.invalidate_all()
+        }
+    }
+    if s.done { let _ = Win.shell_open(0, 0, wide(0, exe), 0, 0, 1) }
+    0
+}

@@ -1,0 +1,110 @@
+/// Key codes, their names, and "Ctrl+Shift+T" style text.
+///
+/// Mouse buttons and keyboard keys share one number space, the Windows virtual-key codes, so a
+/// mouse that sends extra buttons as keyboard keys needs no special case.
+namespace bloodbind
+
+pub const VK_MIDDLE: u32 = 0x04
+pub const VK_BACK: u32 = 0x05
+pub const VK_FORWARD: u32 = 0x06
+
+pub const CTRL: u32 = 1
+pub const ALT: u32 = 2
+pub const SHIFT: u32 = 4
+pub const WIN: u32 = 8
+
+/// What a button does, packed in one word so the hook always reads a whole value:
+/// `kind << 24 | mods << 16 | key`.
+pub const DO_NOTHING_SPECIAL: u32 = 0
+pub const DO_KEYS: u32 = 1
+pub const DO_OPEN: u32 = 2
+
+pub fn pack(kind: u32, mods: u32, vk: u32) -> u32 { (kind << 24) | ((mods & 0xFF) << 16) | (vk & 0xFFFF) }
+pub fn kind_of(p: u32) -> u32 { p >> 24 }
+pub fn mods_of(p: u32) -> u32 { (p >> 16) & 0xFF }
+pub fn vk_of(p: u32) -> u32 { p & 0xFFFF }
+
+pub struct Name { vk: u32, name: str }
+
+/// Everything except letters, digits, F-keys and numpad digits, which are computed.
+const NAMES: [Name; 62] = [
+    Name { vk: 0x04, name: "Middle Click" }, Name { vk: 0x05, name: "Mouse Back" }, Name { vk: 0x06, name: "Mouse Forward" },
+    Name { vk: 0x08, name: "Backspace" }, Name { vk: 0x09, name: "Tab" }, Name { vk: 0x0D, name: "Enter" },
+    Name { vk: 0x13, name: "Pause" }, Name { vk: 0x14, name: "Caps Lock" }, Name { vk: 0x1B, name: "Esc" },
+    Name { vk: 0x20, name: "Space" }, Name { vk: 0x21, name: "Page Up" }, Name { vk: 0x22, name: "Page Down" },
+    Name { vk: 0x23, name: "End" }, Name { vk: 0x24, name: "Home" }, Name { vk: 0x25, name: "Left" },
+    Name { vk: 0x26, name: "Up" }, Name { vk: 0x27, name: "Right" }, Name { vk: 0x28, name: "Down" },
+    Name { vk: 0x2C, name: "Print Screen" }, Name { vk: 0x2D, name: "Insert" }, Name { vk: 0x2E, name: "Delete" },
+    Name { vk: 0x5B, name: "Left Win" }, Name { vk: 0x5C, name: "Right Win" }, Name { vk: 0x5D, name: "Menu" },
+    Name { vk: 0x6A, name: "Num *" }, Name { vk: 0x6B, name: "Num Plus" }, Name { vk: 0x6D, name: "Num -" },
+    Name { vk: 0x6E, name: "Num ." }, Name { vk: 0x6F, name: "Num /" }, Name { vk: 0x90, name: "Num Lock" },
+    Name { vk: 0x91, name: "Scroll Lock" }, Name { vk: 0xA0, name: "Left Shift" }, Name { vk: 0xA1, name: "Right Shift" },
+    Name { vk: 0xA2, name: "Left Ctrl" }, Name { vk: 0xA3, name: "Right Ctrl" }, Name { vk: 0xA4, name: "Left Alt" },
+    Name { vk: 0xA5, name: "Right Alt" }, Name { vk: 0xA6, name: "Browser Back" }, Name { vk: 0xA7, name: "Browser Forward" },
+    Name { vk: 0xA8, name: "Browser Refresh" }, Name { vk: 0xAA, name: "Browser Search" }, Name { vk: 0xAC, name: "Browser Home" },
+    Name { vk: 0xAD, name: "Mute" }, Name { vk: 0xAE, name: "Volume Down" }, Name { vk: 0xAF, name: "Volume Up" },
+    Name { vk: 0xB0, name: "Next Track" }, Name { vk: 0xB1, name: "Previous Track" }, Name { vk: 0xB2, name: "Stop" },
+    Name { vk: 0xB3, name: "Play/Pause" }, Name { vk: 0xB4, name: "Mail" }, Name { vk: 0xB7, name: "Calculator" },
+    Name { vk: 0xBA, name: ";" }, Name { vk: 0xBB, name: "=" }, Name { vk: 0xBC, name: "," }, Name { vk: 0xBD, name: "-" },
+    Name { vk: 0xBE, name: "." }, Name { vk: 0xBF, name: "/" }, Name { vk: 0xC0, name: "`" }, Name { vk: 0xDB, name: "[" },
+    Name { vk: 0xDC, name: "\\" }, Name { vk: 0xDD, name: "]" }, Name { vk: 0xDE, name: "'" },
+]
+
+const ALNUM: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+pub fn key_name(vk: u32) -> str {
+    if vk >= 0x30 && vk <= 0x39 { let i = (vk - 0x30).to_u64(); return ALNUM[i..i + 1].clone() }
+    if vk >= 0x41 && vk <= 0x5A { let i = (vk - 0x41 + 10).to_u64(); return ALNUM[i..i + 1].clone() }
+    if vk >= 0x60 && vk <= 0x69 { return "Num ${vk - 0x60}" }
+    if vk >= 0x70 && vk <= 0x87 { return "F${vk - 0x70 + 1}" }
+    for n in NAMES { if n.vk == vk { return n.name.clone() } }
+    "Key ${vk}"
+}
+
+/// The code for a name `key_name` writes, or 0.
+pub fn key_code(name: str) -> u32 {
+    for vk in 1..256u32 { if key_name(vk) == name { return vk } }
+    0
+}
+
+/// The modifier bit a key stands for, or 0.
+pub fn mod_bit(vk: u32) -> u32 {
+    match vk {
+        0x11 | 0xA2 | 0xA3 => CTRL
+        0x12 | 0xA4 | 0xA5 => ALT
+        0x10 | 0xA0 | 0xA1 => SHIFT
+        0x5B | 0x5C => WIN
+        _ => 0
+    }
+}
+
+pub fn mods_text(mods: u32) -> str {
+    let s = ""
+    if mods & CTRL != 0 { s.push("Ctrl+") }
+    if mods & ALT != 0 { s.push("Alt+") }
+    if mods & SHIFT != 0 { s.push("Shift+") }
+    if mods & WIN != 0 { s.push("Win+") }
+    s
+}
+
+/// `Ctrl+Alt+Z` for a packed chord.
+pub fn chord_text(p: u32) -> str {
+    let s = mods_text(mods_of(p))
+    s.push(key_name(vk_of(p)))
+    s
+}
+
+/// Reads what `chord_text` writes. `.None` when a part is unknown.
+pub fn parse_chord(text: str) -> Option<u32> {
+    let mods: u32 = 0
+    let rest = text.trim()
+    loop {
+        if rest.starts_with("Ctrl+") { mods = mods | CTRL; rest = rest[5..rest.len()].clone(); continue }
+        if rest.starts_with("Alt+") { mods = mods | ALT; rest = rest[4..rest.len()].clone(); continue }
+        if rest.starts_with("Shift+") { mods = mods | SHIFT; rest = rest[6..rest.len()].clone(); continue }
+        if rest.starts_with("Win+") { mods = mods | WIN; rest = rest[4..rest.len()].clone(); continue }
+        break
+    }
+    let vk = key_code(rest)
+    if vk == 0 { .None } else { .Some(pack(DO_KEYS, mods, vk)) }
+}

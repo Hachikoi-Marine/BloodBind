@@ -1,0 +1,170 @@
+/// The Windows calls this program makes. Strings and structs go through a scratch block.
+namespace bloodbind
+
+@derive(Copy) @repr(C)
+pub struct Msg32 { hwnd: u64 = 0, message: u32 = 0, pad: u32 = 0, wparam: u64 = 0, lparam: u64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, tail: u32 = 0 }
+@derive(Copy) @repr(C)
+pub struct Input { q0: u64 = 0, q1: u64 = 0, q2: u64 = 0, q3: u64 = 0, q4: u64 = 0 }
+@derive(Copy) @repr(C)
+pub struct Rect32 { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+@derive(Copy) @repr(C)
+pub struct Monitor { size: u32 = 40, full: Rect32 = Rect32 {}, work: Rect32 = Rect32 {}, flags: u32 = 0 }
+@derive(Copy) @repr(C)
+pub struct Point32 { x: i32 = 0, y: i32 = 0 }
+@derive(Copy) @repr(C)
+pub struct WndClass {
+    size: u32 = 80, style: u32 = 0, proc: u64 = 0, cls: i32 = 0, wnd: i32 = 0, instance: u64 = 0
+    icon: u64 = 0, cursor: u64 = 0, brush: u64 = 0, menu: u64 = 0, name: u64 = 0, icon_sm: u64 = 0
+}
+
+pub extern service Win {
+    fn valloc(addr: u64, size: u64, kind: u32, prot: u32) -> u64 = "VirtualAlloc"
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn module_path(module: u64, out: u64, cap: u32) -> u32 = "GetModuleFileNameW"
+    fn last_error() -> u32 = "GetLastError"
+    fn sleep(ms: u32) = "Sleep"
+    fn ticks() -> u64 = "GetTickCount64"
+    fn create_mapping(file: u64, sec: u64, prot: u32, hi: u32, lo: u32, name: u64) -> u64 = "CreateFileMappingW"
+    fn map_at(h: u64, access: u32, hi: u32, lo: u32, size: u64, at: u64) -> u64 = "MapViewOfFileEx"
+    fn create_mutex(sec: u64, own: i32, name: u64) -> u64 = "CreateMutexW"
+    fn open_mutex(access: u32, inherit: i32, name: u64) -> u64 = "OpenMutexW"
+    fn close(h: u64) -> i32 = "CloseHandle"
+    fn thread_id() -> u32 = "GetCurrentThreadId"
+    fn create_thread(sec: u64, stack: u64, f: std.ffi.CFn<fn(u64) -> u32>, arg: u64, flags: u32, tid: u64) -> u64 = "CreateThread"
+    fn wait(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+
+    fn hook(id: i32, cb: std.ffi.CFn<fn(i32, u64, u64) -> i64>, module: u64, thread: u32) -> u64 = "SetWindowsHookExW"
+    fn call_next(h: u64, code: i32, w: u64, l: u64) -> i64 = "CallNextHookEx"
+    fn unhook(h: u64) -> i32 = "UnhookWindowsHookEx"
+    fn get_message(mut m: Msg32, hwnd: u64, lo: u32, hi: u32) -> i32 = "GetMessageW"
+    fn peek(mut m: Msg32, hwnd: u64, lo: u32, hi: u32, remove: u32) -> i32 = "PeekMessageW"
+    fn dispatch(m: Msg32) -> i64 = "DispatchMessageW"
+    fn post_thread(tid: u32, msg: u32, w: u64, l: u64) -> i32 = "PostThreadMessageW"
+    fn send_input(n: u32, inp: Input, size: i32) -> u32 = "SendInput"
+    fn key_state(vk: i32) -> i16 = "GetAsyncKeyState"
+    fn map_key(code: u32, kind: u32) -> u32 = "MapVirtualKeyW"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn window_thread(hwnd: u64, pid: u64) -> u32 = "GetWindowThreadProcessId"
+    fn set_foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn find_window(after_parent: u64, after: u64, class: u64, title: u64) -> u64 = "FindWindowExW"
+
+    fn window_rect(hwnd: u64, mut r: Rect32) -> i32 = "GetWindowRect"
+    fn window_dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn register_class(c: WndClass) -> u16 = "RegisterClassExW"
+    fn create_window(ex: u32, class: u64, title: u64, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn def_proc(hwnd: u64, msg: u32, w: u64, l: u64) -> i64 = "DefWindowProcW"
+    fn show_window(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn set_pos(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn layered(hwnd: u64, key: u32, alpha: u8, flags: u32) -> i32 = "SetLayeredWindowAttributes"
+    fn dwm_set(hwnd: u64, attr: u32, value: u64, size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn set_timer(hwnd: u64, id: u64, ms: u32, f: u64) -> u64 = "SetTimer"
+    fn kill_timer(hwnd: u64, id: u64) -> i32 = "KillTimer"
+    fn cursor_pos(mut p: Point32) -> i32 = "GetCursorPos"
+    fn monitor_at(p: u64, flags: u32) -> u64 = "MonitorFromPoint"
+    fn monitor_info(m: u64, mut out: Monitor) -> i32 = "GetMonitorInfoW"
+    fn monitor_dpi(m: u64, kind: i32, x: u64, y: u64) -> i32 = "GetDpiForMonitor"
+
+    fn get_dc(hwnd: u64) -> u64 = "GetDC"
+    fn release_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn mem_dc(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn mem_bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn select(dc: u64, obj: u64) -> u64 = "SelectObject"
+    fn delete_obj(obj: u64) -> i32 = "DeleteObject"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn brush(rgb: u32) -> u64 = "CreateSolidBrush"
+    fn fill(dc: u64, r: Rect32, brush: u64) -> i32 = "FillRect"
+    fn blit(dc: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, rop: u32) -> i32 = "BitBlt"
+    fn text_color(dc: u64, rgb: u32) -> u32 = "SetTextColor"
+    fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn font(h: i32, w: i32, esc: i32, ori: i32, weight: i32, it: u32, un: u32, st: u32, cs: u32, op: u32, cp: u32, q: u32, pf: u32, face: u64) -> u64 = "CreateFontW"
+    fn draw_text(dc: u64, text: u64, n: i32, mut r: Rect32, flags: u32) -> i32 = "DrawTextW"
+    fn load_image(module: u64, id: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+    fn find_resource(module: u64, id: u64, kind: u64) -> u64 = "FindResourceW"
+    fn resource_size(module: u64, res: u64) -> u32 = "SizeofResource"
+    fn load_resource(module: u64, res: u64) -> u64 = "LoadResource"
+    fn lock_resource(data: u64) -> u64 = "LockResource"
+
+    fn tray(op: u32, data: u64) -> i32 = "Shell_NotifyIconW"
+    fn popup_menu() -> u64 = "CreatePopupMenu"
+    fn add_item(menu: u64, flags: u32, id: u64, text: u64) -> i32 = "AppendMenuW"
+    fn track_menu(menu: u64, flags: u32, x: i32, y: i32, zero: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn shell_open(hwnd: u64, verb: u64, file: u64, args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn pick_file(ofn: u64) -> i32 = "GetOpenFileNameW"
+    fn reg_set(root: u64, key: u64, name: u64, kind: u32, data: u64, bytes: u32) -> i32 = "RegSetKeyValueW"
+    fn reg_get(root: u64, key: u64, name: u64, flags: u32, kind: u64, data: u64, bytes: u64) -> i32 = "RegGetValueW"
+    fn reg_delete(root: u64, key: u64, name: u64) -> i32 = "RegDeleteKeyValueW"
+    fn reg_delete_tree(root: u64, key: u64) -> i32 = "RegDeleteTreeW"
+    fn post(hwnd: u64, msg: u32, w: u64, l: u64) -> i32 = "PostMessageW"
+    fn env(name: u64, out: u64, cap: u32) -> u32 = "GetEnvironmentVariableW"
+    fn copy_file(from: u64, to: u64, fail_if_there: i32) -> i32 = "CopyFileW"
+    fn remove_dir(path: u64) -> i32 = "RemoveDirectoryW"
+    fn shortcut(link: u64, target: u64, about: u64) -> i32 = "bloodbind_shortcut"
+    fn message_box(hwnd: u64, text: u64, title: u64, kind: u32) -> i32 = "MessageBoxW"
+}
+
+/// Both blocks sit at fixed addresses so a hook callback, which gets no context, can find them.
+pub const SHARED: u64 = 0x0000_4D44_0000_0000
+pub const SCRATCH: u64 = 0x0000_4D45_0000_0000
+const SLOT: u64 = 8192
+
+/// Writes `s` as UTF-16 into scratch slot `n` (0 to 7) and returns its address.
+pub fn wide(n: u64, s: str) -> u64 needs { std.Unsafe } {
+    let units = std.sys.utf8_to_utf16_nul(s)
+    let at = SCRATCH + n * SLOT
+    let p = std.ffi.MutPtr.from_raw<u16>(at)
+    let max = SLOT / 2 - 1
+    let len = if units.len() > max { max } else { units.len() }
+    for i in 0..len { p.write_at(i, units[i]) }
+    p.write_at(len, 0)
+    at
+}
+
+/// Reads UTF-16 text up to its zero.
+pub fn read_wide(at: u64, max: u64) -> str needs { std.Unsafe } {
+    let units: Vec<u16> = []
+    let p = std.ffi.MutPtr.from_raw<u16>(at)
+    for i in 0..max {
+        let u = p.read_at(i)
+        if u == 0 { break }
+        units.push(u)
+    }
+    std.sys.utf16_to_utf8(units) ?? ""
+}
+
+pub fn poke32(at: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(v) }
+pub fn poke64(at: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(v) }
+pub fn zero(at: u64, bytes: u64) needs { std.Unsafe } { for i in 0..bytes / 8 { poke64(at + i * 8, 0) } }
+
+/// Maps both blocks. False if Windows refuses.
+pub fn map_blocks() -> bool needs { Win, std.Unsafe } {
+    if Win.valloc(SCRATCH, SLOT * 8, 0x3000, 4) != SCRATCH { return false }
+    let h = Win.create_mapping(std.u64.MAX, 0, 4, 0, BLOCK_BYTES.to_u32(), wide(0, "Local\\BloodBindBlock"))
+    if h == 0 { return false }
+    Win.map_at(h, 0xF001F, 0, 0, BLOCK_BYTES, SHARED) == SHARED
+}
+
+/// An environment variable, or "" when it isn't set.
+pub fn env_text(name: str) -> str needs { Win, std.Unsafe } {
+    let at = SCRATCH + 7 * SLOT
+    let n = Win.env(wide(6, name), at, 4000)
+    if n == 0 || n >= 4000 { "" } else { read_wide(at, 4000) }
+}
+
+pub fn exe_path() -> str needs { Win, std.Unsafe } {
+    let n = Win.module_path(0, SCRATCH, 4000)
+    read_wide(SCRATCH, n.to_u64())
+}
+/// The folder the program is in, with its trailing backslash.
+pub fn exe_dir() -> str needs { Win, std.Unsafe } { folder_of(exe_path()) }
+
+pub fn folder_of(p: str) -> str {
+    let cut: u64 = 0
+    for i in 0..p.len() { if p.byte(i) == '\\' { cut = i + 1 } }
+    p[0..cut].clone()
+}
+
+pub fn complain(text: str) needs { Win, std.Unsafe } {
+    let _ = Win.message_box(0, wide(1, text), wide(2, "BloodBind"), 0x30)
+}

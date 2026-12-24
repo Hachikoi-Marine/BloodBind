@@ -1,0 +1,167 @@
+/// Decides what happens to each button press. Plain reads and writes on one memory block: no
+/// allocation, no files, no waiting, because Windows holds the pointer still until it answers.
+namespace bloodbind
+
+/// Word positions in the block that the engine and the window share.
+pub const W_WORKER: u64 = 1
+pub const W_HOOK: u64 = 2
+pub const W_UI: u64 = 3
+pub const W_ACTIVE: u64 = 4
+pub const W_COUNT: u64 = 5
+pub const W_ENABLED: u64 = 6
+pub const W_HOT: u64 = 7
+pub const W_CAP_BEAT: u64 = 8
+pub const W_CAP: u64 = 9
+pub const W_CAP_RESULT: u64 = 10
+pub const W_CAP_LIVE: u64 = 11
+pub const W_SEQ: u64 = 12
+pub const W_OPEN: u64 = 13
+pub const W_STEP_AT: u64 = 14
+pub const W_DOWN: u64 = 64
+pub const W_SWALLOWED: u64 = 320
+pub const W_HELD: u64 = 576
+pub const W_TABLES: u64 = 1024
+pub const BLOCK_BYTES: u64 = 32768
+
+/// Capture states.
+pub const CAP_OFF: u32 = 0
+pub const CAP_LISTEN: u32 = 1
+pub const CAP_DONE: u32 = 2
+/// Capture stops by itself when the window stops refreshing it, so a hung window can never keep
+/// the keyboard.
+pub const CAP_LEASE_MS: u32 = 1500
+/// How often a held hotkey moves to the next profile.
+pub const HOLD_STEP_MS: u32 = 400
+
+pub const ACT_NONE: u32 = 0
+pub const ACT_PRESS: u32 = 1
+pub const ACT_RELEASE: u32 = 2
+pub const ACT_OPEN: u32 = 3
+pub const ACT_SHOW: u32 = 4
+
+@derive(Copy, Eq, Show)
+pub struct Verdict { swallow: bool = false, act: u32 = 0, arg: u32 = 0, hide: bool = false, wake: bool = false }
+
+/// The facts about one event the block does not hold.
+@derive(Copy)
+pub struct Event { vk: u32, down: bool, mods: u32 = 0, focused: bool = false, now: u32 = 0 }
+
+pub fn rd(b: u64, i: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).read_at(i) }
+pub fn wr(b: u64, i: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(b).write_at(i, v) }
+
+@overflow(wrap)
+fn elapsed(now: u32, then: u32) -> u32 { now - then }
+
+pub fn table_at(profile: u32, vk: u32) -> u64 { W_TABLES + profile.to_u64() * 256 + vk.to_u64() }
+
+/// Moves `delta` profiles on from the active one, around the ends.
+pub fn step_profile(b: u64, forward: bool) needs { std.Unsafe } {
+    let n = rd(b, W_COUNT)
+    if n == 0 { return }
+    let a = rd(b, W_ACTIVE) % n
+    wr(b, W_ACTIVE, if forward { (a + 1) % n } else { (a + n - 1) % n })
+}
+
+fn swallowed_mods(b: u64) -> u32 needs { std.Unsafe } {
+    let m: u32 = 0
+    for vk in [0xA0u32, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C] {
+        if rd(b, W_SWALLOWED + vk.to_u64()) != 0 { m = m | mod_bit(vk) }
+    }
+    m
+}
+
+fn capture(b: u64, e: Event) -> Verdict needs { std.Unsafe } {
+    let at = W_SWALLOWED + e.vk.to_u64()
+    let bit = mod_bit(e.vk)
+    if e.down {
+        if rd(b, at) != 0 { return Verdict { swallow: true } }
+        wr(b, at, 1)
+        let live = swallowed_mods(b) | e.mods
+        wr(b, W_CAP_LIVE, live)
+        if bit != 0 {
+            wr(b, W_CAP, CAP_LISTEN)
+        } else {
+            wr(b, W_CAP_RESULT, pack(DO_KEYS, live, e.vk))
+            wr(b, W_CAP, CAP_DONE)
+        }
+        return Verdict { swallow: true, wake: true }
+    }
+    if rd(b, at) == 0 { return Verdict {} }
+    let before = swallowed_mods(b)
+    wr(b, at, 0)
+    wr(b, W_CAP_LIVE, swallowed_mods(b))
+    // A modifier pressed and released alone is itself the choice.
+    if bit != 0 && before == bit && rd(b, W_CAP) == CAP_LISTEN {
+        wr(b, W_CAP_RESULT, pack(DO_KEYS, 0, e.vk))
+        wr(b, W_CAP, CAP_DONE)
+    }
+    Verdict { swallow: true, wake: true }
+}
+
+pub fn decide(b: u64, e: Event) -> Verdict needs { std.Unsafe } {
+    if e.vk == 0 || e.vk > 255 { return Verdict {} }
+    let i = e.vk.to_u64()
+    // A key we are holding down for you is never captured, so that its release still goes out.
+    if e.focused && rd(b, W_HELD + i) == 0 && rd(b, W_CAP) != CAP_OFF && elapsed(e.now, rd(b, W_CAP_BEAT)) < CAP_LEASE_MS {
+        return capture(b, e)
+    }
+    let hot = rd(b, W_HOT)
+    let is_hot = hot != 0 && vk_of(hot) == e.vk
+    let wake = false
+    let hide = false
+
+    if !e.down {
+        if rd(b, W_DOWN + i) != 0 { wr(b, W_DOWN + i, 0); wake = true }
+        let was = rd(b, W_SWALLOWED + i)
+        let held = rd(b, W_HELD + i)
+        wr(b, W_SWALLOWED + i, 0)
+        wr(b, W_HELD + i, 0)
+        if rd(b, W_OPEN) != 0 {
+            let ends = if mods_of(hot) == 0 { is_hot } else { mod_bit(e.vk) & mods_of(hot) != 0 }
+            if ends { wr(b, W_OPEN, 0); hide = true; wake = true }
+        }
+        if was == 0 { return Verdict { hide, wake } }
+        // Release what the press sent, even if the profile changed in between.
+        if kind_of(held) == DO_KEYS { return Verdict { swallow: true, act: ACT_RELEASE, arg: held, hide, wake } }
+        return Verdict { swallow: true, hide, wake }
+    }
+
+    let repeat = rd(b, W_SWALLOWED + i) != 0
+    if is_hot && e.mods == mods_of(hot) {
+        wr(b, W_SWALLOWED + i, 1)
+        if repeat && elapsed(e.now, rd(b, W_STEP_AT)) < HOLD_STEP_MS { return Verdict { swallow: true } }
+        wr(b, W_STEP_AT, e.now)
+        wr(b, W_OPEN, 1)
+        step_profile(b, true)
+        return Verdict { swallow: true, act: ACT_SHOW, wake: true }
+    }
+    if repeat {
+        let held = rd(b, W_HELD + i)
+        if kind_of(held) == DO_KEYS { return Verdict { swallow: true, act: ACT_PRESS, arg: held } }
+        return Verdict { swallow: true }
+    }
+    // In our own window a press only lights up its key, so you can find a button safely.
+    if e.focused {
+        if rd(b, W_DOWN + i) == 0 { wr(b, W_DOWN + i, 1); wake = true }
+        return Verdict { wake }
+    }
+    if rd(b, W_ENABLED) == 0 || rd(b, W_COUNT) == 0 { return Verdict {} }
+    let active = rd(b, W_ACTIVE) % rd(b, W_COUNT)
+    let action = rd(b, table_at(active, e.vk))
+    if action == 0 { return Verdict {} }
+    wr(b, W_SWALLOWED + i, 1)
+    if kind_of(action) == DO_OPEN {
+        return Verdict { swallow: true, act: ACT_OPEN, arg: (active << 16) | e.vk }
+    }
+    // Leave alone any modifier your other hand is already holding.
+    let sent = pack(DO_KEYS, mods_of(action) & (e.mods ^ 0xFF), vk_of(action))
+    wr(b, W_HELD + i, sent)
+    Verdict { swallow: true, act: ACT_PRESS, arg: sent }
+}
+
+/// The wheel turns through profiles while the switcher is open.
+pub fn decide_wheel(b: u64, up: bool) -> Verdict needs { std.Unsafe } {
+    if rd(b, W_OPEN) == 0 { return Verdict {} }
+    step_profile(b, !up)
+    Verdict { swallow: true, act: ACT_SHOW, wake: true }
+}

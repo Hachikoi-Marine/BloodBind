@@ -1,0 +1,83 @@
+/// The settings file, `bloodbind.json`, kept next to the program. Safe to edit by hand.
+namespace bloodbind
+
+pub const MAX_PROFILES: u64 = 16
+
+/// One button: `send` presses a key combination, `open` starts an app, file, folder or web address.
+@derive(std.Json, Eq, Show)
+pub struct Bind {
+    button: str
+    send: str = ""
+    open: str = ""
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Profile { name: str, binds: Vec<Bind> }
+
+@derive(std.Json, Eq, Show)
+pub struct Config { next_profile: str, profiles: Vec<Profile> }
+
+pub fn Config.starter() -> Config {
+    Config { next_profile: "Ctrl+Alt+Z", profiles: [
+        Profile { name: "Default", binds: [] }
+        Profile { name: "Editing", binds: [
+            Bind { button: "Mouse Back", send: "Ctrl+C" }
+            Bind { button: "Mouse Forward", send: "Ctrl+V" }
+        ] }
+        Profile { name: "Media", binds: [
+            Bind { button: "Middle Click", send: "Play/Pause" }
+            Bind { button: "Mouse Back", send: "Previous Track" }
+            Bind { button: "Mouse Forward", send: "Next Track" }
+        ] }
+    ] }
+}
+
+/// Text to settings. A file we cannot use is `.None`, never a half-read one.
+pub fn Config.parse(text: str) -> Option<Config> {
+    let c = try { std.json.decode<Config>(text)? } catch { _ => return .None }
+    if c.profiles.is_empty() || c.profiles.len() > MAX_PROFILES { return .None }
+    .Some(move c)
+}
+
+pub fn Config.text(c: Config) -> str {
+    let flat = std.json.encode<Config>(c)
+    std.json.format_pretty(flat) ?? flat
+}
+
+/// The packed action of one bind; 0 leaves the button alone.
+pub fn Bind.action(b: Bind) -> u32 {
+    if !b.open.is_empty() { return pack(DO_OPEN, 0, 0) }
+    parse_chord(b.send) ?? 0
+}
+
+pub fn Profile.find(p: Profile, vk: u32) -> Option<u64> {
+    let name = key_name(vk)
+    for i in 0..p.binds.len() { if p.binds[i].button == name { return .Some(i) } }
+    .None
+}
+
+/// Sets or, when both are empty, removes the action of a button.
+pub fn Profile.put(mut p: Profile, vk: u32, send: str, open: str) {
+    let name = key_name(vk)
+    p.binds.retain { b => b.button != name }
+    if send.is_empty() && open.is_empty() { return }
+    p.binds.push(Bind { button: move name, send: send.clone(), open: open.clone() })
+}
+
+/// The last part of a path without its extension, for a short label.
+pub fn short_target(path: str) -> str {
+    let start: u64 = 0
+    let end = path.len()
+    for i in 0..path.len() { if path.byte(i) == '\\' || path.byte(i) == '/' { if i + 1 < path.len() { start = i + 1 } } }
+    let tail = path[start..end].clone()
+    if tail.ends_with(".exe") || tail.ends_with(".lnk") { return tail[0..tail.len() - 4].clone() }
+    tail
+}
+
+/// What the window writes under a button.
+pub fn Profile.label(p: Profile, vk: u32) -> str {
+    match p.find(vk) {
+        .None => ""
+        .Some(i) => if p.binds[i].open.is_empty() { p.binds[i].send.clone() } else { "Open ${short_target(p.binds[i].open)}" }
+    }
+}

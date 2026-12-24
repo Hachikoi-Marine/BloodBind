@@ -1,0 +1,183 @@
+namespace bloodbind
+
+/// A private block to stand in for the shared one.
+fn block() -> u64 needs { Win } { Win.valloc(0, BLOCK_BYTES, 0x3000, 4) }
+
+fn setup(b: u64) needs { std.Unsafe } {
+    wr(b, W_COUNT, 3)
+    wr(b, W_ENABLED, 1)
+    wr(b, W_HOT, pack(DO_KEYS, CTRL | ALT, 0x5A))
+    wr(b, table_at(0, VK_BACK), pack(DO_KEYS, CTRL, 0x43))
+    wr(b, table_at(1, VK_BACK), pack(DO_KEYS, 0, 0xB3))
+    wr(b, table_at(0, VK_MIDDLE), pack(DO_OPEN, 0, 0))
+}
+
+test "every key name reads back to the same key" {
+    for vk in 1..256u32 { assert key_code(key_name(vk)) == vk }
+}
+
+test "chords survive the trip to text" (seed: u64, mut random: std.Tape) {
+    let p = pack(DO_KEYS, random.pick(16).to_u32(), 1 + random.pick(255).to_u32())
+    assert parse_chord(chord_text(p)) == .Some(p)
+}
+
+test "chord text looks right and nonsense is refused" {
+    assert chord_text(pack(DO_KEYS, CTRL | ALT, 0x5A)) == "Ctrl+Alt+Z"
+    assert parse_chord("Ctrl+Banana") == .None
+    assert parse_chord("") == .None
+}
+
+test "settings survive a save and load" {
+    let c = Config.starter()
+    assert Config.parse(c.text()) == .Some(c.clone())
+    assert Config.parse("{ oops") == .None
+    assert Config.parse("{\"next_profile\":\"F13\",\"profiles\":[]}") == .None
+}
+
+test "a hand-written bind may leave out the other action" {
+    let c = Config.parse("{\"next_profile\":\"F13\",\"profiles\":[{\"name\":\"A\",\"binds\":[{\"button\":\"F14\",\"send\":\"Ctrl+C\"}]}]}")
+    let .Some(v) = c else { assert false; return }
+    assert v.profiles[0].binds[0].action() == pack(DO_KEYS, CTRL, 0x43)
+}
+
+test "putting a button replaces it, and empty clears it" {
+    let p = Profile { name: "P", binds: [] }
+    p.put(VK_BACK, "Ctrl+C", "")
+    p.put(VK_BACK, "", "C:\\Tools\\Paint.exe")
+    assert p.binds.len() == 1 && p.label(VK_BACK) == "Open Paint"
+    p.put(VK_BACK, "", "")
+    assert p.binds.is_empty()
+}
+
+test "a mapped button is swallowed, pressed and released" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        let sent = pack(DO_KEYS, CTRL, 0x43)
+        assert decide(b, Event { vk: VK_BACK, down: true }) == Verdict { swallow: true, act: ACT_PRESS, arg: sent }
+        assert decide(b, Event { vk: VK_BACK, down: false }) == Verdict { swallow: true, act: ACT_RELEASE, arg: sent }
+        assert decide(b, Event { vk: VK_FORWARD, down: true }) == Verdict {}
+        assert decide(b, Event { vk: VK_FORWARD, down: false }) == Verdict {}
+    }
+}
+
+test "changing profile mid-press still releases the first key" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        let first = decide(b, Event { vk: VK_BACK, down: true })
+        step_profile(b, true)
+        assert decide(b, Event { vk: VK_BACK, down: false }).arg == first.arg
+    }
+}
+
+test "a modifier you already hold is not pressed or released for you" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        assert mods_of(decide(b, Event { vk: VK_BACK, down: true, mods: CTRL }).arg) == 0
+    }
+}
+
+test "the hotkey steps, keeps stepping while held, scrolls, and closes on release" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        let z = Event { vk: 0x5A, down: true, mods: CTRL | ALT, now: 1000 }
+        assert decide(b, z).act == ACT_SHOW && rd(b, W_ACTIVE) == 1
+        assert decide(b, Event { now: 1100, ..z }) == Verdict { swallow: true } && rd(b, W_ACTIVE) == 1
+        assert decide(b, Event { now: 1400, ..z }).act == ACT_SHOW && rd(b, W_ACTIVE) == 2
+        assert decide_wheel(b, true).swallow && rd(b, W_ACTIVE) == 1
+        assert decide(b, Event { vk: 0x5A, down: false }).swallow
+        assert decide_wheel(b, false).swallow && rd(b, W_ACTIVE) == 2
+        let up = decide(b, Event { vk: 0xA2, down: false })
+        assert up.hide && !up.swallow
+        assert !decide_wheel(b, false).swallow
+        assert !decide(b, Event { vk: 0x5A, down: true, mods: CTRL }).swallow
+    }
+}
+
+test "capture takes a combination and swallows it" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        wr(b, W_CAP, CAP_LISTEN)
+        wr(b, W_CAP_BEAT, 5000)
+        let e = Event { vk: 0xA2, down: true, focused: true, now: 5100 }
+        assert decide(b, e).swallow
+        assert decide(b, Event { vk: 0x54, ..e }).swallow
+        assert rd(b, W_CAP) == CAP_DONE && rd(b, W_CAP_RESULT) == pack(DO_KEYS, CTRL, 0x54)
+        assert decide(b, Event { vk: 0x54, down: false, ..e }).swallow
+        assert decide(b, Event { vk: 0xA2, down: false, ..e }).swallow
+        assert rd(b, W_CAP_RESULT) == pack(DO_KEYS, CTRL, 0x54)
+        assert decide(b, e).swallow && decide(b, Event { down: false, ..e }).swallow
+        assert rd(b, W_CAP_RESULT) == pack(DO_KEYS, 0, 0xA2)
+    }
+}
+
+test "a hung or unfocused window cannot keep the keyboard" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        wr(b, W_CAP, CAP_LISTEN)
+        wr(b, W_CAP_BEAT, 5000)
+        assert !decide(b, Event { vk: 0x54, down: true, focused: true, now: 5000 + CAP_LEASE_MS }).swallow
+        assert !decide(b, Event { vk: 0x55, down: true, focused: false, now: 5001 }).swallow
+    }
+}
+
+test "pressing a button in our window lights it up and does nothing else" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        assert decide(b, Event { vk: VK_BACK, down: true, focused: true }) == Verdict { wake: true }
+        assert rd(b, W_DOWN + VK_BACK.to_u64()) == 1
+        assert decide(b, Event { vk: VK_BACK, down: false, focused: true }) == Verdict { wake: true }
+        assert rd(b, W_DOWN + VK_BACK.to_u64()) == 0
+    }
+}
+
+@overflow(wrap)
+fn next_random(mut state: u32, below: u32) -> u32 {
+    state = state * 1664525 + 1013904223
+    (state >> 16) % below
+}
+
+test "a button held while capture opens is still released" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        let sent = decide(b, Event { vk: VK_BACK, down: true }).arg
+        wr(b, W_CAP, CAP_LISTEN)
+        let up = decide(b, Event { vk: VK_BACK, down: false, focused: true, now: 10 })
+        assert up.act == ACT_RELEASE && up.arg == sent && rd(b, W_CAP) == CAP_LISTEN
+    }
+}
+
+/// Whatever is pressed, in whatever order, every press we sent is released exactly once.
+test "no key is ever left stuck in 300 random sessions" {
+    provide { Win, std.Unsafe } {
+        let b = block()
+        setup(b)
+        let keys: [u32; 5] = [VK_BACK, VK_MIDDLE, VK_FORWARD, 0x5A, 0xA2]
+        for session in 0..300u32 {
+            let rng = session
+            let held: [bool; 5] = [false, false, false, false, false]
+            let out: [u32; 5] = [0, 0, 0, 0, 0]
+            for t in 0..60u32 {
+                // The last five turns let go of everything.
+                let k = if t >= 55 { (t - 55).to_u64() } else { next_random(mut rng, 5).to_u64() }
+                if t >= 55 && !held[k] { continue }
+                held[k] = !held[k]
+                let mods = if next_random(mut rng, 2) == 0 { CTRL | ALT } else { 0u32 }
+                let focused = next_random(mut rng, 4) == 0
+                wr(b, W_CAP, if next_random(mut rng, 6) == 0 { CAP_LISTEN } else { CAP_OFF })
+                wr(b, W_CAP_BEAT, t * 90)
+                let v = decide(b, Event { vk: keys[k], down: held[k], mods, focused, now: t * 90 })
+                if v.act == ACT_PRESS { out[k] = v.arg }
+                if v.act == ACT_RELEASE { assert out[k] == v.arg; out[k] = 0 }
+                if !held[k] { assert out[k] == 0 }
+            }
+        }
+    }
+}

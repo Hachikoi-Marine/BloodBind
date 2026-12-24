@@ -1,0 +1,414 @@
+/// The settings window.
+namespace bloodbind
+
+@derive(Copy, Eq) pub enum Tab { Keys, App }
+
+/// The open dialog. `target` is the button being changed, or 0 for the profile hotkey.
+pub struct Edit { target: u32, tab: Tab = .Keys, chosen: u32 = 0, live: u32 = 0, path: str = "" }
+
+pub struct State {
+    config: Config
+    active: u64 = 0
+    enabled: bool = true
+    running: bool = true
+    keys_open: bool = false
+    startup: bool = false
+    down: Vec<bool>
+    edit: Option<Edit> = .None
+    problem: str = ""
+}
+
+pub enum Msg {
+    Toggle, Pick(u64), Add, Delete, Rename(str), Edit(u32), Keys(bool)
+    SetTab(Tab), Path(str), Browse, Save, Clear, Cancel, Beat, Startup
+}
+
+const PAPER_RGB: u32 = 0x0F0F11
+const CARD_RGB: u32 = 0x18181B
+const LINE_RGB: u32 = 0x2A2A2F
+const INK_RGB: u32 = 0xF4F4F5
+const MUTED_RGB: u32 = 0xA1A1AA
+const RED_RGB: u32 = 0xE5484D
+const RED_DEEP_RGB: u32 = 0x3A1A1D
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+fn words(size: f32, face: u8, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }
+}
+
+fn pill(on: bool) -> ui.Style {
+    ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), border_w: 1.0
+        bg: .Some(rgb(if on { RED_RGB } else { CARD_RGB }))
+        hover_bg: .Some(rgb(if on { 0xEC5D5E } else { 0x232327 }))
+        border: .Some(rgb(if on { RED_RGB } else { LINE_RGB }))
+        color: .Some(rgb(if on { 0xFFFFFF } else { INK_RGB }))
+    }
+}
+
+fn quiet() -> ui.Style {
+    ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        radius: 8.0, pad: ui.Insets.xy(12.0, 8.0)
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x232327)), color: .Some(rgb(MUTED_RGB))
+    }
+}
+
+/// An empty field shows its label, dimmed so that it never looks filled in.
+fn input(font: ui.Font, empty: bool) -> ui.Style {
+    ui.Style { font, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), border_w: 1.0, bg: .Some(rgb(0x111113)), border: .Some(rgb(LINE_RGB)), color: .Some(rgb(if empty { 0x71717A } else { INK_RGB })), caret_ink: .Some(rgb(INK_RGB)) }
+}
+
+/// The name a person would use for the button being changed.
+fn target_name(vk: u32) -> str {
+    match vk {
+        0 => "Switch to the next profile"
+        VK_MIDDLE => "Middle click"
+        VK_BACK => "Back button"
+        VK_FORWARD => "Forward button"
+        _ => "${key_name(vk)} key"
+    }
+}
+
+fn button_card(s: State, mut v: ui.View<Msg>, vk: u32) {
+    let down = s.down[vk.to_u64()]
+    let title = target_name(vk)
+    let label = s.config.profiles[s.active].label(vk)
+    let card = v.style(ui.Style {
+        radius: 12.0, border_w: 1.0, pad: ui.Insets.all(18.0), clip_children: true
+        bg: .Some(rgb(if down { RED_DEEP_RGB } else { CARD_RGB }))
+        hover_bg: .Some(rgb(if down { RED_DEEP_RGB } else { 0x202024 }))
+        border: .Some(rgb(if down { RED_RGB } else { LINE_RGB }))
+    })
+    let small = v.style(words(12.5, ui.FACE_MEDIUM, if down { INK_RGB } else { MUTED_RGB }))
+    let big = v.style(words(17.0, ui.FACE_SEMIBOLD, if label.is_empty() { 0x71717A } else { INK_RGB }))
+    v.col(title, ui.Box { gap: 8.0, style: card }) { mut v =>
+        v.on_click(.Edit(vk))
+        v.text("name", title, small)
+        v.text("does", if label.is_empty() { "Unchanged" } else { label }, big)
+    }
+}
+
+fn key_cap(s: State, mut v: ui.View<Msg>, c: Cap) {
+    if c.gap != 0 { v.spacer("g${c.vk}", .Fixed(c.gap.to_f32() * UNIT / 4.0), .Fixed(1.0)) }
+    let down = s.down[c.vk.to_u64()]
+    let set = !(s.config.profiles[s.active].find(c.vk) is .None)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(if cap_text(c.vk).len() > 4 && c.w == 4 { 10.0 } else { 11.0 }, ui.FACE_MEDIUM, .Center)
+        text_align: .Some(.Center), pad: ui.Insets.xy(0.0, 9.0), radius: 6.0, border_w: 1.0
+        bg: .Some(rgb(if down { RED_RGB } else if set { RED_DEEP_RGB } else { CARD_RGB }))
+        hover_bg: .Some(rgb(if down { RED_RGB } else { 0x2A2A2F }))
+        border: .Some(rgb(if down || set { RED_RGB } else { LINE_RGB }))
+        color: .Some(rgb(if down || set { 0xFFFFFF } else { 0xC4C4CC }))
+    })
+    v.button_box("k${c.vk}", cap_text(c.vk), .Fixed(c.w.to_f32() * UNIT / 4.0 - CAP_GAP), .Fixed(34.0), st, .Edit(c.vk))
+    v.spacer("s${c.vk}", .Fixed(CAP_GAP), .Fixed(1.0))
+}
+
+/// Characters you type with. Alone, they make a poor hotkey.
+fn types_text(p: u32) -> bool {
+    let vk = vk_of(p)
+    mods_of(p) & (CTRL | ALT | WIN) == 0
+        && ((vk >= 0x30 && vk <= 0x5A) || (vk >= 0x60 && vk <= 0x6F) || (vk >= 0xBA && vk <= 0xDE)
+            || vk == 0x20 || vk == 0x0D || vk == 0x08 || vk == 0x09 || mod_bit(vk) != 0)
+}
+
+fn can_save(e: Edit) -> bool {
+    if e.tab is .App { return !e.path.trim().is_empty() }
+    e.chosen != 0 && !(e.target == 0 && types_text(e.chosen))
+}
+
+fn dialog_body(e: Edit, bound: bool, mut v: ui.View<Msg>) {
+    let muted = v.style(words(12.5, ui.FACE_REGULAR, MUTED_RGB))
+    if e.target != 0 {
+        v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
+            v.button_styled("keys", "Press keys", v.style(pill(e.tab is .Keys)), .SetTab(.Keys))
+            v.button_styled("app", "Open an app", v.style(pill(e.tab is .App)), .SetTab(.App))
+        }
+    }
+    if e.tab is .Keys {
+        let show = if e.chosen != 0 { chord_text(e.chosen) } else if e.live != 0 { "${mods_text(e.live)}\u{2026}" } else { "Press any keys" }
+        let empty = e.chosen == 0 && e.live == 0
+        let well = v.style(ui.Style { radius: 10.0, border_w: 1.0, bg: .Some(rgb(0x111113)), border: .Some(rgb(if empty { LINE_RGB } else { RED_RGB })) })
+        let big = v.style(ui.Style { font: ui.Font.aligned(22.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if empty { 0x71717A } else { INK_RGB })) })
+        v.col("well", ui.Box { h: .Fixed(96.0), style: well, justify: .Center }) { mut v =>
+            v.text_box("combo", show, .Fill, .Hug, big)
+        }
+        if e.target == 0 && e.chosen != 0 && types_text(e.chosen) {
+            v.text("warn", "Add Ctrl, Alt or Win. Alone, this would switch profiles while you type.", muted)
+        } else {
+            v.text("hint", "Not right? Press again to replace it.", muted)
+        }
+    } else {
+        v.field("path", "App, file, folder or web address", e.path, ui.FieldSpec { h: .Fixed(38.0), style: v.style(input(ui.Font.sized(13.0, 0), e.path.is_empty())) }) { move t => Msg.Path(move t) }
+        v.row("pick", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.button_styled("browse", "Browse\u{2026}", v.style(pill(false)), .Browse)
+            v.text("hint", "You can also paste a folder or a web address.", muted)
+        }
+    }
+    if e.target > VK_FORWARD {
+        v.text("both", "This also changes ${key_name(e.target)} on your keyboard. Windows sees one key.", muted)
+    }
+    v.row("foot", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if bound { v.button_styled("clear", "Remove", v.style(quiet()), .Clear) }
+        v.space()
+        v.button_styled("cancel", "Cancel", v.style(quiet()), .Cancel)
+        if can_save(e) {
+            v.button_styled("save", "Save", v.style(pill(true)), .Save)
+        } else {
+            v.text("save-off", "Save", v.style(ui.Style { opacity: 0.4, ..pill(false) }))
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let muted = v.style(words(13.0, ui.FACE_REGULAR, MUTED_RGB))
+    let root = v.style(ui.Style { bg: .Some(rgb(PAPER_RGB)), pad: ui.Insets.all(28.0) })
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("root", ui.Box { h: .Fill, gap: 22.0, style: root }) { mut v =>
+            v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                for i in 0..s.config.profiles.len() {
+                    v.button_styled("p${i}", s.config.profiles[i].name, v.style(pill(i == s.active)), .Pick(i))
+                }
+                if s.config.profiles.len() < 8 { v.button_styled("add", "Add profile", v.style(quiet()), .Add) }
+                v.space()
+                let state = if !s.running { "Start" } else if s.enabled { "Pause" } else { "Resume" }
+                v.button_styled("power", state, v.style(pill(!s.running || !s.enabled)), .Toggle)
+            }
+            v.row("profile", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("name", "Profile name", s.config.profiles[s.active].name, ui.FieldSpec { w: .Fixed(240.0), h: .Fixed(38.0), style: v.style(input(ui.Font.sized(14.0, ui.FACE_MEDIUM), s.config.profiles[s.active].name.is_empty())) }) { move t => Msg.Rename(move t) }
+                if s.config.profiles.len() > 1 { v.button_styled("delete", "Delete", v.style(quiet()), .Delete) }
+                v.space()
+                v.text("next", "Next profile", muted)
+                v.button_styled("hotkey", s.config.next_profile, v.style(pill(false)), .Edit(0))
+            }
+            v.row("mouse", ui.Box { gap: 12.0 }) { mut v =>
+                button_card(s, mut v, VK_MIDDLE)
+                button_card(s, mut v, VK_BACK)
+                button_card(s, mut v, VK_FORWARD)
+            }
+            v.row("more", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.button_styled("keys", if s.keys_open { "Hide extra buttons" } else { "My mouse has more buttons" }, v.style(pill(false)), .Keys(!s.keys_open))
+                let line = if !s.problem.is_empty() { s.problem.clone() }
+                    else if !s.running { "BloodBind is stopped. Your buttons work as usual." }
+                    else if !s.enabled { "Paused. Your buttons work as usual." }
+                    else if s.keys_open { "Press a button on your mouse. The key it sends lights up, then click that key." }
+                    else { "Press a mouse button to see it light up. Click a card to change it." }
+                v.text("line", line, muted)
+                v.space()
+                v.col("startup", ui.Box { w: .Fixed(216.0) }) { mut v =>
+                    ui.kit.switch_compact(mut v, "switch", "Start with Windows", s.startup, .Startup, .Dark)
+                }
+            }
+            if s.keys_open {
+                v.col("keyboard", ui.Box { gap: CAP_GAP }) { mut v =>
+                    for n in 0..7u64 {
+                        v.row_ix(n, ui.Box {}) { mut v =>
+                            for c in keyboard_row(n) { key_cap(s, mut v, c) }
+                        }
+                    }
+                }
+            }
+        }
+        if s.edit is .Some(e) {
+            let bound = e.target != 0 && !(s.config.profiles[s.active].find(e.target) is .None)
+            ui.kit.dialog(mut v, "edit", true, target_name(e.target), .Dark, .Cancel) { mut v => dialog_body(e, bound, mut v) }
+        }
+    }
+}
+
+/// Writes the settings and tells the engine.
+fn store(mut s: State, dir: str) needs { std.sys.Fs, Win, std.Unsafe } {
+    s.problem = if save_config(dir, s.config) { "" } else { "Couldn't save. Move BloodBind to a folder you can write to." }
+    let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_RELOAD, 0, 0)
+}
+
+fn listen(on: bool) needs { Win, std.Unsafe } {
+    wr(SHARED, W_CAP_RESULT, 0)
+    wr(SHARED, W_CAP_LIVE, 0)
+    wr(SHARED, W_CAP_BEAT, Win.ticks().to_u32())
+    wr(SHARED, W_CAP, if on { CAP_LISTEN } else { CAP_OFF })
+}
+
+fn activate(mut s: State, i: u64) needs { Win, std.Unsafe } {
+    s.active = i
+    wr(SHARED, W_ACTIVE, i.to_u32())
+    let _ = Win.post_thread(rd(SHARED, W_WORKER), TO_SAVE_ACTIVE, 0, 0)
+}
+
+fn our_window() -> u64 needs { Win, std.Unsafe } {
+    Win.find_window(0, 0, wide(4, "BloodUiWindowClass"), wide(5, "BloodBind"))
+}
+
+const KEYS_HEIGHT: i32 = 284
+
+/// Makes room for the keyboard, or takes it back.
+fn resize_for_keys(open: bool) needs { Win, std.Unsafe } {
+    let hwnd = our_window()
+    if hwnd == 0 { return }
+    let r = Rect32 {}
+    let _ = Win.window_rect(hwnd, mut r)
+    let delta = px(KEYS_HEIGHT, Win.window_dpi(hwnd))
+    let h = r.bottom - r.top + (if open { delta } else { -delta })
+    let _ = Win.set_pos(hwnd, 0, 0, 0, r.right - r.left, h, 0x16)
+}
+
+fn browse() -> Option<str> needs { Win, std.Unsafe } {
+    let at = SCRATCH + 6 * 8192
+    let file = wide(1, "")
+    zero(at, 152)
+    poke32(at, 152)
+    poke64(at + 8, our_window())
+    poke64(at + 48, file)
+    poke32(at + 56, 4000)
+    poke64(at + 88, wide(2, "Choose what to open"))
+    // Keep shortcuts as shortcuts, and leave the current folder alone.
+    poke32(at + 96, 0x181008)
+    if Win.pick_file(at) == 0 { .None } else { .Some(read_wide(file, 4000)) }
+}
+
+/// Starts the engine unless it is running, and waits for its hooks.
+pub fn ensure_engine() -> bool needs { Win, std.Unsafe } {
+    let m = Win.open_mutex(0x100000, 0, wide(0, ENGINE_MUTEX))
+    if m != 0 { let _ = Win.close(m); return true }
+    wr(SHARED, W_HOOK, 0)
+    let _ = Win.shell_open(0, 0, wide(0, exe_path()), wide(1, "--engine"), 0, 0)
+    for _ in 0..150u64 { if rd(SHARED, W_HOOK) != 0 { return true }; Win.sleep(20) }
+    false
+}
+
+/// Copies what the engine shares into the state. True when something changed.
+fn sync(mut s: State, mut seen: u32) -> bool needs { Win, std.Unsafe } {
+    let seq = rd(SHARED, W_SEQ)
+    if seq == seen { return false }
+    seen = seq
+    s.enabled = rd(SHARED, W_ENABLED) != 0
+    s.running = rd(SHARED, W_WORKER) != 0
+    let a = rd(SHARED, W_ACTIVE).to_u64()
+    if a < s.config.profiles.len() { s.active = a }
+    for i in 0..256u64 { s.down[i] = rd(SHARED, W_DOWN + i) != 0 }
+    if s.edit is .Some(_) {
+        let result = rd(SHARED, W_CAP_RESULT)
+        let state = rd(SHARED, W_CAP)
+        let live = rd(SHARED, W_CAP_LIVE)
+        if std.mem.replace(mut s.edit, .None) is .Some(e) {
+            s.edit = .Some(Edit { target: e.target, tab: e.tab, path: e.path.clone(), live, chosen: if state == CAP_DONE { result } else if live != 0 { 0 } else { e.chosen } })
+        }
+    }
+    true
+}
+
+fn close_edit(mut s: State) needs { Win, std.Unsafe } { s.edit = .None; listen(false) }
+
+fn on(mut s: State, move msg: Msg, dir: str) needs { std.sys.Fs, Win, std.Unsafe } {
+    match move msg {
+        .Toggle => {
+            if s.running {
+                s.enabled = !s.enabled
+                wr(SHARED, W_ENABLED, if s.enabled { 1 } else { 0 })
+            } else {
+                s.running = ensure_engine()
+                s.enabled = s.running
+            }
+        }
+        .Pick(i) => activate(mut s, i)
+        .Add => {
+            s.config.profiles.push(Profile { name: "Profile ${s.config.profiles.len() + 1}", binds: [] })
+            let last = s.config.profiles.len() - 1
+            store(mut s, dir)
+            activate(mut s, last)
+        }
+        .Delete => {
+            let _ = s.config.profiles.remove(s.active) ?? Profile { name: "", binds: [] }
+            let i = if s.active == 0 { 0u64 } else { s.active - 1 }
+            store(mut s, dir)
+            activate(mut s, i)
+        }
+        .Rename(name) => { s.config.profiles[s.active].name = move name; store(mut s, dir) }
+        .Edit(vk) => {
+            let e = Edit { target: vk }
+            if vk == 0 {
+                e.chosen = parse_chord(s.config.next_profile) ?? 0
+            } else if s.config.profiles[s.active].find(vk) is .Some(i) {
+                e.path = s.config.profiles[s.active].binds[i].open.clone()
+                e.chosen = parse_chord(s.config.profiles[s.active].binds[i].send) ?? 0
+                if !e.path.is_empty() { e.tab = .App }
+            }
+            listen(e.tab is .Keys)
+            s.edit = .Some(move e)
+        }
+        .Keys(open) => { s.keys_open = open; resize_for_keys(open) }
+        .SetTab(tab) => {
+            listen(tab is .Keys)
+            if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab, chosen: e.chosen, path: e.path.clone() }) }
+        }
+        .Path(path) => {
+            if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab: .App, chosen: e.chosen, path: move path }) }
+        }
+        .Browse => {
+            if browse() is .Some(path) {
+                if std.mem.replace(mut s.edit, .None) is .Some(e) { s.edit = .Some(Edit { target: e.target, tab: .App, chosen: e.chosen, path: path.clone() }) }
+            }
+        }
+        .Save => {
+            if std.mem.replace(mut s.edit, .None) is .Some(e) {
+                if e.target == 0 {
+                    s.config.next_profile = chord_text(e.chosen)
+                } else if e.tab is .App {
+                    s.config.profiles[s.active].put(e.target, "", e.path.trim().replace("\"", ""))
+                } else {
+                    s.config.profiles[s.active].put(e.target, chord_text(e.chosen), "")
+                }
+            }
+            listen(false)
+            store(mut s, dir)
+        }
+        .Clear => {
+            if s.edit is .Some(e) { s.config.profiles[s.active].put(e.target, "", "") }
+            close_edit(mut s)
+            store(mut s, dir)
+        }
+        .Cancel => close_edit(mut s)
+        .Startup => {
+            let ok = set_start_with_windows(exe_path(), !s.startup)
+            s.startup = starts_with_windows(exe_path())
+            s.problem = if ok { "" } else { "Windows didn't allow that change." }
+        }
+        .Beat => wr(SHARED, W_CAP_BEAT, Win.ticks().to_u32())
+    }
+}
+
+pub fn run_window() -> u8 needs { std.sys.Fs, Win, ui.WindowHost, std.Unsafe } {
+    let already = our_window()
+    if already != 0 { let _ = Win.set_foreground(already); return 0 }
+    let dir = exe_dir()
+    let running = ensure_engine()
+    let .Some(config) = load_config(dir) else {
+        complain("There's a mistake in bloodbind.json, so BloodBind left it alone.\n\nFix it, or delete it to start fresh:\n${dir}bloodbind.json")
+        return 1
+    }
+    let s = State { config: move config, running, startup: starts_with_windows(exe_path()), down: Vec.filled<bool>(256, false) }
+    let seen: u32 = std.u32.MAX
+    wr(SHARED, W_UI, Win.thread_id())
+    listen(false)
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let going = true
+    while going {
+        if sync(mut s, mut seen) { r.invalidate_all() }
+        going = r.next(
+            mut s,
+            { s, mut sh =>
+                sh.window(ui.app.MAIN, "BloodBind", 978.0, 312.0)
+                if s.edit is .Some(e) { if e.tab is .Keys { sh.every("beat", std.time.millis(400), .Beat) } }
+            },
+            { _id, s, mut v => draw(s, mut v) },
+            { mut s, move msg, mut _cmds => on(mut s, move msg, dir) },
+        )
+    }
+    listen(false)
+    wr(SHARED, W_UI, 0)
+    0
+}
